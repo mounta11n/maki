@@ -1,0 +1,199 @@
+# calm — a quiet, flowing theme for Maki
+#
+# Design principle: read the flow, not the syntax.
+# Purple-blue-red family, everything else recedes.
+
+# ─── Syntax — deliberately quiet ──────────────────────────────────────────
+# Syntax is a background texture here, not a signal system.
+# Most scopes collapse to foreground + one or two accents.
+
+"comment"                    = { fg = "comment" }
+"comment.block"              = { fg = "comment" }
+"comment.block.documentation"= { fg = "comment" }
+"comment.line"               = { fg = "comment" }
+"comment.line.documentation" = { fg = "comment" }
+
+"constant"              = { fg = "foreground" }
+"constant.builtin"      = { fg = "comment_lighter" }
+"constant.builtin.boolean"= { fg = "comment_lighter" }
+"constant.character"    = { fg = "foreground" }
+"constant.character.escape"= { fg = "comment_lighter" }
+"constant.macro"        = { fg = "comment_lighter" }
+"constant.numeric"      = { fg = "comment_lighter" }
+"constructor"           = { fg = "foreground" }
+
+"error"   = { fg = "red" }
+"warning" = { fg = "yellow" }
+"info"    = { fg = "cyan" }
+"hint"    = { fg = "teal" }
+
+"diff.delta"  = { fg = "yellow" }
+"diff.minus"  = { fg = "red" }
+"diff.plus"   = { fg = "green" }
+
+"function"         = { fg = "foreground" }
+"function.builtin" = { fg = "comment_lighter" }
+"function.call"    = { fg = "foreground" }
+"function.macro"   = { fg = "comment_lighter" }
+"function.method"  = { fg = "foreground" }
+
+"keyword"                    = { fg = "purple" }
+"keyword.control.conditional"= { fg = "purple" }
+"keyword.control.exception"  = { fg = "purple" }
+"keyword.control.import"     = { fg = "purple" }
+"keyword.control.repeat"     = { fg = "purple" }
+"keyword.directive"          = { fg = "comment_lighter" }
+"keyword.function"           = { fg = "purple" }
+"keyword.operator"           = { fg = "foreground" }
+"keyword.return"             = { fg = "purple" }
+"keyword.storage"            = { fg = "purple" }
+"keyword.storage.modifier"   = { fg = "purple" }
+"keyword.storage.type"       = { fg = "purple" }
+
+"label"      = { fg = "foreground" }
+"attribute"  = { fg = "comment_lighter" }
+"namespace"  = { fg = "foreground" }
+"annotation" = { fg = "foreground" }
+
+"markup.bold"          = { fg = "foreground", modifiers = ["bold"] }
+"markup.heading"       = { fg = "blue", modifiers = ["bold"] }
+"markup.italic"        = { modifiers = ["italic"] }
+"markup.link.text"     = { fg = "blue" }
+"markup.link.url"      = { fg = "blue" }
+"markup.list"          = { fg = "comment_lighter" }
+"markup.quote"         = { fg = "comment", modifiers = ["italic"] }
+"markup.raw"           = { fg = "foreground" }
+"markup.strikethrough" = { modifiers = ["crossed_out"] }
+
+"punctuation"          = { fg = "foreground" }
+"punctuation.bracket"  = { fg = "foreground" }
+"punctuation.delimiter"= { fg = "foreground" }
+"punctuation.special"  = { fg = "comment_lighter" }
+
+"special" = { fg = "comment_lighter" }
+
+"string"         = { fg = "foreground" }
+"string.regexp"  = { fg = "comment_lighter" }
+"string.special" = { fg = "comment_lighter" }
+"string.symbol"  = { fg = "foreground" }
+
+"tag"            = { fg = "comment_lighter" }
+"tag.attribute"  = { fg = "foreground" }
+"tag.delimiter"  = { fg = "foreground" }
+
+"type"                 = { fg = "comment_lighter" }
+"type.builtin"         = { fg = "comment_lighter" }
+"type.enum.variant"    = { fg = "foreground" }
+
+"variable"             = { fg = "foreground" }
+"variable.builtin"     = { fg = "comment_lighter" }
+"variable.other"       = { fg = "foreground" }
+"variable.other.member"= { fg = "foreground" }
+"variable.parameter"   = { fg = "foreground" }
+
+# ─── Palette ─────────────────────────────────────────────────────────────
+
+[palette]
+# Base: deep purple-black, soft lavender foreground
+background     = "#151218"
+background_2   = "#110e14"
+foreground     = "#c8bfd6"
+comment        = "#5a5068"
+comment_lighter= "#7a6f88"
+
+# Accent family: muted purple/blue/red spectrum
+purple         = "#8b7bb8"
+blue           = "#7b6fa8"
+cyan           = "#8b7fad"
+magenta        = "#8b7bb8"
+pink           = "#a87a8e"
+teal           = "#7a88a0"
+
+# Functional (muted, still distinguishable)
+red            = "#b07078"
+green          = "#7a8a78"
+yellow         = "#a89a78"
+orange         = "#a88b78"
+
+# Structural
+current_line   = "#1e1828"
+selection      = "#2a2338"
+mode_plan      = "#8b7fad"
+
+# ─── UI ───────────────────────────────────────────────────────────────────
+
+[ui]
+# Text roles — clear hierarchy, calm foreground
+assistant       = { fg = "#ffffff" }
+assistant_prefix= { fg = "magenta", modifiers = ["bold"] }
+user            = { fg = "#ffffff" }
+user_text       = { fg = "#b6aec3" }
+user_bg         = { bg = "#58587c" }
+
+# Tool calls — all one tone, no rainbow
+tool_bg         = { bg = "background_2" }
+tool_prefix     = { fg = "comment_lighter" }
+tool            = { fg = "comment_lighter" }
+tool_path       = { fg = "comment_lighter" }
+tool_annotation = { fg = "comment" }
+tool_dim        = { fg = "comment" }
+tool_success    = { fg = "green" }
+tool_error      = { fg = "red" }
+strikethrough   = { fg = "comment", modifiers = ["crossed_out"] }
+
+# Status bar — quiet
+status_dim        = { fg = "comment" }
+status_notice     = { fg = "comment_lighter" }
+status_retry_error= { fg = "red" }
+status_retry_info = { fg = "comment" }
+spinner           = { fg = "comment_lighter" }
+
+# Thinking — dimmed, italic
+thinking = { fg = "comment", modifiers = ["italic"] }
+
+# Pickers & panels
+item            = { fg = "blue" }
+item_selected   = { fg = "background", bg = "blue" }
+item_desc       = { fg = "comment" }
+panel_border    = { fg = "comment" }
+panel_title     = { fg = "blue", modifiers = ["bold"] }
+
+# Input
+input_border       = { fg = "comment" }
+input_placeholder  = { fg = "comment" }
+queue              = { fg = "purple" }
+queue_delete       = { fg = "red" }
+
+# Misc
+cursor             = { fg = "background", bg = "foreground" }
+active             = { fg = "blue" }
+accent             = { fg = "purple" }
+keybind_key        = { fg = "blue" }
+keybind_section    = { fg = "blue", modifiers = ["bold"] }
+keybind_desc       = { fg = "foreground" }
+
+# Code & formatting
+code_block         = { fg = "foreground" }
+horizontal_rule    = { fg = "comment" }
+table_border       = { fg = "comment" }
+timestamp          = { fg = "comment" }
+
+# Diffs — muted backgrounds
+diff_old           = { bg = "#2a1828" }
+diff_new           = { bg = "#1a2818" }
+diff_old_emphasis  = { bg = "#3a2038" }
+diff_new_emphasis  = { bg = "#203820" }
+diff_line_nr       = { fg = "comment" }
+
+# Plan mode
+plan_path          = { fg = "purple" }
+plan_rule          = { fg = "magenta", modifiers = ["bold"] }
+
+# Todos
+todo_completed     = { fg = "green" }
+todo_in_progress   = { fg = "yellow" }
+todo_pending       = { fg = "comment" }
+todo_cancelled     = { fg = "red", modifiers = ["crossed_out"] }
+
+# Error
+error = { fg = "red" }

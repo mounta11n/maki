@@ -146,6 +146,10 @@ pub static BUNDLED_THEMES: &[ThemeEntry] = &[
         toml: include_str!("themes/ayu_mirage.toml"),
     },
     ThemeEntry {
+        name: "calm",
+        toml: include_str!("themes/calm.toml"),
+    },
+    ThemeEntry {
         name: "carbonfox",
         toml: include_str!("themes/carbonfox.toml"),
     },
