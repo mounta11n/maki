@@ -28,7 +28,7 @@ const TRUNCATE_PREFIX: &str = "..";
 const FAST_LABEL: &str = " [fast]";
 const WORKFLOW_LABEL: &str = " [workflow]";
 const RESTRICTED_LABEL: &str = " [restricted]";
-const YOLO_LABEL: &str = " [YOLO]";
+const YOLO_LABEL: &str = "[YOLO]";
 /// Four ascending blocks, lit up to the thinking level. Off leaves them all
 /// dim, which reads as an empty meter rather than a missing one.
 const THINKING_BARS: [&str; 4] = ["▁", "▂", "▃", "▄"];
@@ -257,7 +257,7 @@ impl StatusBar {
 
         // An error takes the whole bar over. The label saying the agent
         // approves everything has to survive that, so it is built out here
-        // and both arms place it.
+        // and placed with the folder at the right edge.
         let yolo_span = ctx
             .yolo
             .then(|| Span::styled(YOLO_LABEL, theme.status_yolo));
@@ -267,7 +267,6 @@ impl StatusBar {
         match ctx.status {
             Status::Error { message: e, .. } => {
                 left_spans.push(Span::styled(format!(" {e}"), theme.error));
-                right_spans.extend(yolo_span);
             }
             _ => {
                 if ctx.line.context {
@@ -332,7 +331,6 @@ impl StatusBar {
                         theme::style_by_name(style),
                     ));
                 }
-                right_spans.extend(yolo_span);
             }
         }
 
@@ -347,8 +345,9 @@ impl StatusBar {
         let width = area.width as usize;
         let fixed = left_spans.iter().map(Span::width).sum::<usize>();
         let model_space = usize::from(ctx.line.model as u8);
-        let gap = usize::from(ctx.line.cwd as u8);
-        let available = width.saturating_sub(fixed + model_space + gap);
+        let yolo_width = yolo_span.as_ref().map_or(0, |s| s.width());
+        let gap = usize::from((ctx.line.cwd || ctx.yolo) as u8);
+        let available = width.saturating_sub(fixed + model_space + yolo_width + gap);
         let model_budget = match (ctx.line.model, ctx.line.cwd) {
             (true, true) => available / 2,
             (true, false) => available,
@@ -367,12 +366,24 @@ impl StatusBar {
                 Span::styled(format!(" {model}"), theme.status_model),
             );
         }
-        if ctx.line.cwd {
-            let cwd = truncate_tail(&self.cwd_branch, cwd_budget);
-            let used = left_spans.iter().map(Span::width).sum::<usize>() + cwd.width();
-            let pad = width.saturating_sub(used).max(1);
+
+        // The folder keeps the `[YOLO]` badge glued to its left, so the gap
+        // lands before the pair and neither can drift to the other side.
+        let cwd = ctx
+            .line
+            .cwd
+            .then(|| truncate_tail(&self.cwd_branch, cwd_budget).into_owned());
+        let cluster_width = yolo_width + cwd.as_ref().map_or(0, |c| c.width());
+        if cluster_width > 0 {
+            let used = left_spans.iter().map(Span::width).sum::<usize>();
+            let pad = width.saturating_sub(used + cluster_width).max(1);
             left_spans.push(Span::raw(" ".repeat(pad)));
-            left_spans.push(Span::styled(cwd.into_owned(), theme.status_cwd));
+        }
+        if let Some(yolo) = yolo_span {
+            left_spans.push(yolo);
+        }
+        if let Some(cwd) = cwd {
+            left_spans.push(Span::styled(cwd, theme.status_cwd));
         }
 
         frame.render_widget(Paragraph::new(Line::from(left_spans)), area);
@@ -685,6 +696,16 @@ mod tests {
     #[test_case(false => false ; "a_prompting_session_stays_quiet")]
     fn the_bar_advertises_yolo(yolo: bool) -> bool {
         render(None, false, yolo).contains(YOLO_LABEL.trim())
+    }
+
+    #[test]
+    fn the_yolo_badge_sits_on_the_folder() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        bar.cwd_branch = "maki:custom".into();
+
+        let text = draw_bar(&bar, &context(&Status::Idle, None, false, true));
+
+        assert!(text.contains(&format!("{YOLO_LABEL}maki:custom")), "{text}");
     }
 
     #[test_case(ThinkingConfig::Off, 0 ; "off")]
