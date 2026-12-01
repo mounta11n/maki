@@ -15,7 +15,7 @@ use maki_config::StatusLine;
 use maki_providers::{Effort, ThinkingConfig};
 use notify::{Config, Error, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -339,18 +339,27 @@ impl StatusBar {
         if let Some(flash) = flash_span {
             left_spans.push(flash);
         }
+        left_spans.extend(right_spans);
 
-        let budget = (area.width as usize).saturating_sub(
-            left_spans.iter().map(Span::width).sum::<usize>()
-                + right_spans.iter().map(Span::width).sum::<usize>()
-                + usize::from(ctx.line.model as u8)
-                + usize::from(ctx.line.cwd as u8),
-        );
+        // One flowing line: mode, model, meter, numbers, badges, then a single
+        // gap before the folder. The model and the folder shrink to keep that
+        // gap, so a long one can never push the cost off the bar.
+        let width = area.width as usize;
+        let fixed = left_spans.iter().map(Span::width).sum::<usize>();
+        let model_space = usize::from(ctx.line.model as u8);
+        let gap = usize::from(ctx.line.cwd as u8);
+        let available = width.saturating_sub(fixed + model_space + gap);
         let model_budget = match (ctx.line.model, ctx.line.cwd) {
-            (true, true) => budget / 2,
-            (true, false) => budget,
+            (true, true) => available / 2,
+            (true, false) => available,
             _ => 0,
         };
+        let cwd_budget = match (ctx.line.cwd, ctx.line.model) {
+            (true, true) => available - model_budget,
+            (true, false) => available,
+            _ => 0,
+        };
+
         if ctx.line.model {
             let model = truncate_tail(ctx.model_id, model_budget);
             left_spans.insert(
@@ -359,21 +368,14 @@ impl StatusBar {
             );
         }
         if ctx.line.cwd {
-            let cwd = truncate_tail(&self.cwd_branch, budget.saturating_sub(model_budget));
-            right_spans.push(Span::styled(format!(" {cwd}"), theme.status_cwd));
+            let cwd = truncate_tail(&self.cwd_branch, cwd_budget);
+            let used = left_spans.iter().map(Span::width).sum::<usize>() + cwd.width();
+            let pad = width.saturating_sub(used).max(1);
+            left_spans.push(Span::raw(" ".repeat(pad)));
+            left_spans.push(Span::styled(cwd.into_owned(), theme.status_cwd));
         }
 
-        let [left_area, right_area] = Layout::horizontal([
-            Constraint::Min(0),
-            Constraint::Length(right_spans.iter().map(|s| s.width() as u16).sum()),
-        ])
-        .areas(area);
-
-        frame.render_widget(Paragraph::new(Line::from(left_spans)), left_area);
-        frame.render_widget(
-            Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
-            right_area,
-        );
+        frame.render_widget(Paragraph::new(Line::from(left_spans)), area);
     }
 }
 
@@ -526,6 +528,7 @@ mod tests {
     const LONG_FLASH: &str =
         "a plugin wrote part of this shell line: retype it yourself in a fresh input";
     const BAR_WIDTH: u16 = 120;
+    const NARROW_WIDTH: u16 = 50;
     const MODEL_ID: &str = "test/test-model";
     const CONTEXT_SIZE: u32 = 12_000;
     const CHAT_COST: f64 = 0.25;
@@ -562,10 +565,41 @@ mod tests {
     }
 
     fn draw_bar(bar: &StatusBar, ctx: &StatusBarContext<'_>) -> String {
+        draw_bar_at(bar, ctx, BAR_WIDTH)
+    }
+
+    fn draw_bar_at(bar: &StatusBar, ctx: &StatusBarContext<'_>, width: u16) -> String {
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(BAR_WIDTH, 1)).unwrap();
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 1)).unwrap();
         terminal.draw(|f| bar.view(f, f.area(), ctx)).unwrap();
         crate::components::buffer_text(terminal.backend().buffer())
+    }
+
+    #[test]
+    fn the_bar_flows_left_to_right_before_the_folder() {
+        let mut ctx = context(&Status::Idle, None, false, true);
+        ctx.stats.cache_hit = Some(99.7);
+
+        let text = draw(&ctx);
+        let mut last = 0;
+        for piece in ["build", MODEL_ID, "12k/200k", "99.7%", "$0.25", "[YOLO]"] {
+            let at = text
+                .find(piece)
+                .unwrap_or_else(|| panic!("{piece} missing: {text}"));
+            assert!(at >= last, "{piece} is out of order: {text}");
+            last = at;
+        }
+    }
+
+    #[test]
+    fn cost_survives_a_narrow_bar() {
+        let mut ctx = context(&Status::Idle, None, false, false);
+        ctx.stats.cache_hit = Some(99.7);
+
+        let text = draw_bar_at(&StatusBar::new(FLASH_TTL), &ctx, NARROW_WIDTH);
+
+        assert!(text.contains("12k/200k"), "{text}");
+        assert!(text.contains("$0.25"), "{text}");
     }
 
     fn context<'a>(
