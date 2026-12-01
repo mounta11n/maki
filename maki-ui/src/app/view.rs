@@ -433,6 +433,10 @@ impl App {
             .as_ref()
             .filter(|_| chat.model_id.is_none())
             .map(|picked| format!("{}{PICKING_ARROW}{picked}", self.state.session.model));
+        let usage = self.state.token_usage;
+        let total_input = usage.total_input();
+        let cache_hit =
+            (total_input > 0).then(|| usage.cache_read as f32 / total_input as f32 * 100.0);
         let ctx = StatusBarContext {
             status: &self.status,
             motion: self.status_motion(),
@@ -442,6 +446,7 @@ impl App {
                 .as_deref()
                 .or(chat.model_id.as_deref())
                 .unwrap_or(&self.state.session.model),
+            thinking: opts.thinking,
             stats: UsageStats {
                 global_cost: self.state.cost,
                 context_size: chat.context_size,
@@ -450,10 +455,10 @@ impl App {
                 subsidy_source: self.state.model.subsidised_by.clone(),
                 context_window: self.state.model.context_window,
                 show_global: self.chats.len() > 1,
+                cache_hit,
             },
             auto_scroll: chat.auto_scroll(),
             chat_name,
-            thinking_label: opts.thinking.status_label(),
             fast: opts.fast,
             workflow: self.state.workflow,
             restricted: self.trust.question().is_some(),
@@ -463,6 +468,7 @@ impl App {
                     .map(|segment| (segment.text.clone(), segment.style.clone()))
                     .collect()
             }),
+            line: self.ui_config.status,
         };
         self.status_bar.view(frame, status_area, &ctx);
     }

@@ -17,6 +17,9 @@ const DEFAULT_THEME: &str = "ayu_dark";
 const BUNDLED_DEFAULT_THEME_LOADS: &str = "the bundled default theme must parse";
 const THEMES_DIR: &str = "themes";
 const RESERVED_KEYS: &[&str] = &["palette", "ui", "inherits"];
+/// The `[YOLO]` badge keeps the error color but has to sit quiet all session,
+/// so it is dimmed toward the background unless a theme says otherwise.
+const YOLO_DIM_FACTOR: f32 = 0.15;
 
 const HELIX_TO_TEXTMATE: &[(&str, &str)] = &[
     ("comment", "comment, comment punctuation.definition.comment"),
@@ -396,6 +399,7 @@ named_styles!(t => {
     "thinking" => t.thinking,
     "user_bg" => t.user_bg,
     "user_text" => t.user_text,
+    "assistant_bg" => t.assistant_bg,
     "error" => t.error,
     "bold" => t.bold,
     "italic" => t.italic,
@@ -435,6 +439,14 @@ named_styles!(t => {
     "warning" | "todo_in_progress" => t.todo_in_progress,
     "todo_pending" | "pending" => t.todo_pending,
     "todo_cancelled" | "cancelled" => t.todo_cancelled,
+    "status_model" => t.status_model,
+    "status_thinking" => t.status_thinking,
+    "status_context" => t.status_context,
+    "status_cache" => t.status_cache,
+    "status_cost" => t.status_cost,
+    "status_cwd" => t.status_cwd,
+    "status_badge" => t.status_badge,
+    "status_yolo" => t.status_yolo,
 });
 
 #[derive(Debug)]
@@ -447,6 +459,7 @@ pub struct Theme {
     pub user_bg: Style,
     pub user_text: Style,
     pub assistant: Style,
+    pub assistant_bg: Style,
     pub assistant_prefix: Style,
     pub thinking: Style,
     pub tool_bg: Style,
@@ -459,6 +472,14 @@ pub struct Theme {
     pub tool_dim: Style,
     pub error: Style,
     pub status_dim: Style,
+    pub status_model: Style,
+    pub status_thinking: Style,
+    pub status_context: Style,
+    pub status_cache: Style,
+    pub status_cost: Style,
+    pub status_cwd: Style,
+    pub status_badge: Style,
+    pub status_yolo: Style,
     pub bold: Style,
     pub italic: Style,
     pub bold_italic: Style,
@@ -850,6 +871,7 @@ impl Theme {
             user_bg: style("user_bg"),
             user_text: style_or("user_text", "assistant"),
             assistant: style("assistant"),
+            assistant_bg: style("assistant_bg"),
             assistant_prefix: style("assistant_prefix"),
             thinking: brighten_toward(
                 style("thinking"),
@@ -867,6 +889,25 @@ impl Theme {
             tool_dim: style("tool_dim"),
             error: style("error"),
             status_dim: style("status_dim"),
+            status_model: style_or("status_model", "status_dim"),
+            status_thinking: style_or("status_thinking", "accent"),
+            status_context: ui
+                .get("status_context")
+                .map(|d| resolve_style(d, &palette))
+                .unwrap_or_else(|| Style::new().fg(color("foreground"))),
+            status_cache: style_or("status_cache", "status_dim"),
+            status_cost: ui
+                .get("status_cost")
+                .map(|d| resolve_style(d, &palette))
+                .unwrap_or_else(|| Style::new().fg(color("foreground"))),
+            status_cwd: style_or("status_cwd", "status_dim"),
+            status_badge: style_or("status_badge", "status_dim"),
+            status_yolo: ui
+                .get("status_yolo")
+                .map(|d| resolve_style(d, &palette))
+                .unwrap_or_else(|| {
+                    dim_toward(style("error"), color("background"), YOLO_DIM_FACTOR)
+                }),
             bold: bold_style,
             italic: ui
                 .get("italic")
@@ -1008,7 +1049,14 @@ pub(crate) fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
 /// A palette color has no numeric value to blend toward the background, so
 /// those themes fall back to the terminal's own dim attribute.
 pub(crate) fn dim_style(style: Style, factor: f32) -> Style {
-    match (style.fg, current().background) {
+    dim_toward(style, current().background, factor)
+}
+
+/// The same blend without reading [`current`], for the theme that is still
+/// being built. Calling `dim_style` from `from_toml` would deadlock on the
+/// `LazyLock` that is initialising this theme.
+fn dim_toward(style: Style, background: Color, factor: f32) -> Style {
+    match (style.fg, background) {
         (Some(Color::Rgb(fr, fg, fb)), Color::Rgb(br, bg, bb)) => style.fg(Color::Rgb(
             lerp_u8(fr, br, factor),
             lerp_u8(fg, bg, factor),

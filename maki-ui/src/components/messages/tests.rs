@@ -12,7 +12,7 @@ use maki_agent::tools::{BASH_TOOL_NAME, GREP_TOOL_NAME, WRITE_TOOL_NAME};
 use maki_agent::{
     GrepFileEntry, GrepMatchGroup, SnapshotLine, SnapshotSpan, SpanStyle, ToolInput, ToolOutput,
 };
-use maki_config::DEFAULT_THINKING_LINES;
+use maki_config::{DEFAULT_THINKING_LINES, ToolRow};
 use maki_markdown::render::CODE_BAR;
 use maki_providers::ImageMediaType;
 use ratatui::backend::TestBackend;
@@ -882,6 +882,41 @@ fn set_tool_turn_usage_updates_exact_tool_and_keeps_annotation() {
     assert_eq!(panel.tool_turn_usage("t1"), Some(USAGE));
     assert_eq!(panel.tool_turn_usage("t2"), None);
     assert_eq!(panel.messages[0].annotation.as_deref(), Some(MODEL));
+}
+
+#[test]
+fn tool_row_switches_hide_usage_time_and_annotation() {
+    const TOOL_ID: &str = "t1";
+    const USAGE: &str = "1.2k↑ 345↓ $0.010";
+    const ANNOTATION: &str = "9 lines";
+
+    let config = UiConfig {
+        tool: ToolRow {
+            usage: false,
+            timestamp: false,
+            annotation: false,
+            ..ToolRow::DEFAULT
+        },
+        ..UiConfig::default()
+    };
+    let mut panel = MessagesPanel::new(config, EventHandle::disconnected_for_test());
+    let mut event = start(TOOL_ID, BASH_TOOL_NAME);
+    event.annotation = Some(ANNOTATION.into());
+    panel.tool_start(event);
+    panel.set_tool_turn_usage(TOOL_ID, USAGE.into());
+    rebuild(&mut panel);
+
+    let header = header_line(&panel, TOOL_ID);
+    let text: String = header.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(!text.contains(USAGE), "{text}");
+    assert!(!text.contains(ANNOTATION), "{text}");
+    assert!(
+        !header
+            .spans
+            .iter()
+            .any(|s| s.style == crate::theme::current().timestamp),
+        "{text}"
+    );
 }
 
 #[test]
@@ -3015,6 +3050,47 @@ fn user_message_uses_user_bg_and_user_text() {
     assert_eq!(style_of(&terminal, "reply").fg, Some(assistant_fg));
     let reply_row = row_of(&terminal, "reply");
     assert_ne!(buf.cell((VIEW_WIDTH - 2, reply_row)).unwrap().bg, user_bg);
+}
+
+const ASSISTANT_BG_THEME: &str = r##"
+[palette]
+surface = "#202020"
+[ui]
+assistant_bg = { bg = "surface" }
+"##;
+
+#[test]
+fn assistant_message_uses_assistant_bg() {
+    crate::theme::set(Theme::from_toml(ASSISTANT_BG_THEME).unwrap());
+    let mut panel = MessagesPanel::new(UiConfig::default(), EventHandle::disconnected_for_test());
+    panel.push(DisplayMessage::new(DisplayRole::User, "hello".into()));
+    panel.push(DisplayMessage::new(DisplayRole::Assistant, "reply".into()));
+    let terminal = render(&mut panel, VIEW_WIDTH, VIEW_HEIGHT);
+    let buf = terminal.backend().buffer();
+    let surface = Color::Rgb(0x20, 0x20, 0x20);
+
+    let reply_row = row_of(&terminal, "reply");
+    assert_eq!(buf.cell((0, reply_row)).unwrap().bg, surface);
+    assert_eq!(buf.cell((VIEW_WIDTH - 2, reply_row)).unwrap().bg, surface);
+
+    let user_row = row_of(&terminal, "hello");
+    assert_ne!(buf.cell((VIEW_WIDTH - 2, user_row)).unwrap().bg, surface);
+}
+
+#[test]
+fn live_assistant_text_uses_assistant_bg() {
+    crate::theme::set(Theme::from_toml(ASSISTANT_BG_THEME).unwrap());
+    let mut panel = MessagesPanel::new(UiConfig::default(), EventHandle::disconnected_for_test());
+    panel
+        .streaming_text
+        .set_buffer("still streaming this reply");
+    let terminal = render(&mut panel, VIEW_WIDTH, VIEW_HEIGHT);
+    let buf = terminal.backend().buffer();
+    let surface = Color::Rgb(0x20, 0x20, 0x20);
+    let row = row_of(&terminal, "still streaming this reply");
+
+    assert_eq!(buf.cell((0, row)).unwrap().bg, surface);
+    assert_eq!(buf.cell((VIEW_WIDTH - 2, row)).unwrap().bg, surface);
 }
 
 /// `Chat::mark_finished` corrects a bubble long after it was drawn, with the

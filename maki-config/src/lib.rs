@@ -697,6 +697,10 @@ pub struct UiFileConfig {
     pub clock_format: Option<ClockFormat>,
     #[merge(nested_option)]
     pub tool_output_lines: Option<ToolOutputLinesFile>,
+    #[merge(nested_option)]
+    pub tool: Option<ToolRowFile>,
+    #[merge(nested_option)]
+    pub status: Option<StatusLineFile>,
     pub max_input_lines: Option<u32>,
 }
 
@@ -1280,6 +1284,12 @@ pub struct UiConfig {
 
     #[config(skip, default = "ToolOutputLines::default()")]
     pub tool_output_lines: ToolOutputLines,
+
+    #[config(skip, default = "ToolRow::default()")]
+    pub tool: ToolRow,
+
+    #[config(skip, default = "StatusLine::default()")]
+    pub status: StatusLine,
 }
 
 impl UiConfig {
@@ -1306,6 +1316,8 @@ impl UiConfig {
             clock_format: f.clock_format.unwrap_or_default(),
             theme: f.theme,
             tool_output_lines: ToolOutputLines::from_file(f.tool_output_lines),
+            tool: ToolRow::from_file(f.tool),
+            status: StatusLine::from_file(f.status),
         }
     }
 }
@@ -1382,6 +1394,60 @@ impl Default for ToolOutputLines {
         Self::DEFAULT
     }
 }
+
+/// One `[ui.tool]` or `[ui.status]` key. Every one of them is a plain switch,
+/// so the file struct, the resolved struct and their defaults come from one
+/// list.
+macro_rules! bool_toggles {
+    ($file:ident, $resolved:ident => { $($field:ident = $default:expr),+ $(,)? }) => {
+        #[derive(Deserialize, Default, Debug, Merge)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct $file {
+            $(pub $field: Option<bool>,)+
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct $resolved {
+            $(pub $field: bool,)+
+        }
+
+        impl $resolved {
+            pub const DEFAULT: Self = Self { $($field: $default),+ };
+
+            pub const FIELD_DEFAULTS: &[(&'static str, bool)] =
+                &[$((stringify!($field), Self::DEFAULT.$field)),+];
+
+            fn from_file(f: Option<$file>) -> Self {
+                let f = f.unwrap_or_default();
+                Self { $($field: f.$field.unwrap_or(Self::DEFAULT.$field)),+ }
+            }
+        }
+
+        impl Default for $resolved {
+            fn default() -> Self {
+                Self::DEFAULT
+            }
+        }
+    };
+}
+
+bool_toggles!(ToolRowFile, ToolRow => {
+    command = true,
+    usage = true,
+    timestamp = true,
+    annotation = true,
+});
+
+bool_toggles!(StatusLineFile, StatusLine => {
+    mode = true,
+    model = true,
+    thinking = true,
+    context = true,
+    cache = true,
+    cost = true,
+    cwd = true,
+});
 
 /// Only Windows reads this, Unix always runs `bash -c`. There is no `Cmd`
 /// variant because `cmd` is just a program too, one that wants `/C`.
@@ -3445,6 +3511,33 @@ mod tests {
             config.ui.tool_output_lines.index,
             ToolOutputLines::DEFAULT.index
         );
+    }
+
+    #[test]
+    fn ui_tool_and_status_toggles_default_to_shown() {
+        let raw = RawConfig {
+            ui: UiFileConfig {
+                tool: Some(ToolRowFile {
+                    command: Some(false),
+                    timestamp: Some(false),
+                    ..Default::default()
+                }),
+                status: Some(StatusLineFile {
+                    cache: Some(false),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ui = raw.into_config(&[]).unwrap().ui;
+        assert!(!ui.tool.command);
+        assert!(!ui.tool.timestamp);
+        assert!(ui.tool.usage, "an unset switch stays shown");
+        assert!(ui.tool.annotation);
+        assert!(!ui.status.cache);
+        assert!(ui.status.mode);
+        assert!(ui.status.cwd);
     }
 
     #[test_case("provider", "connect_timeout_secs", 0 ; "provider_zero_connect_timeout")]

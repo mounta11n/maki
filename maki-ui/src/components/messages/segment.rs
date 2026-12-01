@@ -79,6 +79,9 @@ pub(super) struct Segment {
     /// the click finds its message. Rendering also reads it to give user
     /// messages the `user_bg` base style.
     pub msg_index: Option<usize>,
+    /// The live assistant text has no message to look up yet, and still takes
+    /// the `assistant_bg` base style.
+    pub assistant: bool,
     /// What a click can expand. On thinking, `output` means it is drawn
     /// collapsed: the click answers what the reader sees, not the config.
     pub truncation: SectionFlags,
@@ -89,6 +92,9 @@ pub(super) struct Segment {
     pub spinner_lines: Vec<(usize, usize)>,
     elapsed: Option<ElapsedSpan>,
     snapshot_base: Option<usize>,
+    /// Lines the snapshot dropped above the drawn ones, so a click row still
+    /// maps to its line in the tool's buffer.
+    snapshot_head: usize,
     /// The lines were built for another width or theme, so code blocks and
     /// tables are still wrapped to the old width and spans carry the old
     /// palette. Only the content ages, never the height, so a segment the
@@ -121,6 +127,13 @@ impl Segment {
             lines,
             msg_index,
             ..Self::default()
+        }
+    }
+
+    pub fn assistant(lines: Vec<Line<'static>>) -> Self {
+        Self {
+            assistant: true,
+            ..Self::with_lines(lines, None)
         }
     }
 
@@ -216,7 +229,7 @@ impl Segment {
     /// buffer snapshot was laid out.
     pub fn buf_row(&self, source_line: usize) -> usize {
         match self.snapshot_base {
-            Some(base) if source_line >= base => source_line - base + 1,
+            Some(base) if source_line >= base => source_line - base + 1 + self.snapshot_head,
             _ => 0,
         }
     }
@@ -293,6 +306,7 @@ impl Segment {
         self.gutter_spins = tl.gutter_spins;
         self.elapsed = tl.elapsed;
         self.snapshot_base = tl.snapshot_base;
+        self.snapshot_head = tl.snapshot_head;
         self.truncation = tl.truncation;
         self.set_lines(tl.lines);
     }
@@ -316,6 +330,7 @@ impl Segment {
             self.spinner_lines = tl.spinner_lines;
             self.elapsed = tl.elapsed;
             self.snapshot_base = tl.snapshot_base;
+            self.snapshot_head = tl.snapshot_head;
         } else {
             self.apply_highlight(tl, worker);
         }
@@ -695,6 +710,7 @@ mod tests {
             gutter,
             gutter_spins,
             snapshot_base: None,
+            snapshot_head: 0,
             truncation: SectionFlags::default(),
             elapsed: None,
         }

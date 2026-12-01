@@ -11,7 +11,8 @@ use super::{RetryInfo, Status};
 use crate::animation::spinner_frame;
 use crate::theme;
 
-use maki_providers::format_tokens;
+use maki_config::StatusLine;
+use maki_providers::{Effort, ThinkingConfig};
 use notify::{Config, Error, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -24,12 +25,14 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::repaint::{Cadence, Dirty};
 
 const TRUNCATE_PREFIX: &str = "..";
-const CWD_MODEL_SEPARATOR: &str = "  ";
 const FAST_LABEL: &str = " [fast]";
 const WORKFLOW_LABEL: &str = " [workflow]";
 const RESTRICTED_LABEL: &str = " [restricted]";
-const YOLO_LABEL: &str = " [yolo]";
-const YOLO_DIM_FACTOR: f32 = 0.15;
+const YOLO_LABEL: &str = " [YOLO]";
+/// Four ascending blocks, lit up to the thinking level. Off leaves them all
+/// dim, which reads as an empty meter rather than a missing one.
+const THINKING_BARS: [&str; 4] = ["▁", "▂", "▃", "▄"];
+const CACHE_HIT_GLYPH: char = '\u{21bb}';
 
 pub struct UsageStats {
     /// The whole session's bill, drawn next to the focused chat's own once
@@ -45,6 +48,8 @@ pub struct UsageStats {
     pub subsidy_source: Option<Arc<str>>,
     pub context_window: u32,
     pub show_global: bool,
+    /// Share of this session's input tokens that were served from the cache.
+    pub cache_hit: Option<f32>,
 }
 
 /// Everything on the bar that moves with the clock. The view draws from it and
@@ -62,10 +67,10 @@ pub struct StatusBarContext<'a> {
     pub mode_label: Cow<'static, str>,
     pub mode_style: Style,
     pub model_id: &'a str,
+    pub thinking: ThinkingConfig,
     pub stats: UsageStats,
     pub auto_scroll: bool,
     pub chat_name: Option<&'a str>,
-    pub thinking_label: Option<Cow<'static, str>>,
     pub fast: bool,
     pub workflow: bool,
     /// The folder has a trust question nobody answered with a yes. Sourced from
@@ -74,6 +79,7 @@ pub struct StatusBarContext<'a> {
     pub restricted: bool,
     pub yolo: bool,
     pub plugin_segments: Vec<(String, String)>,
+    pub line: StatusLine,
 }
 
 pub struct StatusBar {
@@ -179,41 +185,52 @@ impl StatusBar {
     }
 
     pub fn view(&self, frame: &mut Frame, area: Rect, ctx: &StatusBarContext) {
+        let theme = theme::current();
         let mut left_spans = Vec::new();
 
         if ctx.motion.working {
             let ch = spinner_frame(self.started_at.elapsed().as_millis());
-            left_spans.push(Span::styled(format!(" {ch}"), theme::current().spinner));
+            left_spans.push(Span::styled(format!(" {ch}"), theme.spinner));
         }
 
         if ctx.motion.restoring {
             let ch = spinner_frame(self.started_at.elapsed().as_millis());
-            left_spans.push(Span::styled(
-                format!(" {ch}"),
-                theme::current().status_notice,
-            ));
+            left_spans.push(Span::styled(format!(" {ch}"), theme.status_notice));
         }
 
-        left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
+        if ctx.line.mode {
+            left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
+        }
+
+        // Where the model goes if it is shown: right after the mode, before
+        // the thinking meter.
+        let model_at = left_spans.len();
+
+        if ctx.line.thinking {
+            left_spans.push(Span::raw(" "));
+            let bars = thinking_bars(ctx.thinking);
+            for (i, glyph) in THINKING_BARS.iter().enumerate() {
+                let style = if (i as u8) < bars {
+                    theme.status_thinking
+                } else {
+                    theme.status_dim
+                };
+                left_spans.push(Span::styled(*glyph, style));
+            }
+        }
 
         if let Some(name) = ctx.chat_name {
-            left_spans.push(Span::styled(
-                format!(" [{name}]"),
-                theme::current().status_dim,
-            ));
+            left_spans.push(Span::styled(format!(" [{name}]"), theme.status_dim));
         }
 
         if !ctx.auto_scroll {
-            left_spans.push(Span::styled(
-                " auto-scroll paused",
-                theme::current().status_dim,
-            ));
+            left_spans.push(Span::styled(" auto-scroll paused", theme.status_dim));
         }
 
         if let Some(retry) = ctx.motion.retry {
             left_spans.push(Span::styled(
                 format!(" {}", retry.message),
-                theme::current().status_retry_error,
+                theme.status_retry_error,
             ));
             // A fresh API key, or a smaller ask, waits for nothing. With no
             // countdown to run, a frozen "in 0s" would only look stuck, so the
@@ -229,116 +246,122 @@ impl StatusBar {
             };
             left_spans.push(Span::styled(
                 format!(" · retrying{countdown} (#{})", retry.attempt),
-                theme::current().status_retry_info,
+                theme.status_retry_info,
             ));
         }
 
-        let mut right_spans = Vec::new();
-
-        // A flash answers what the user just did, while the path and the
-        // model sit there all day. So they shrink to make room for it.
         let flash_span = self
             .flash
             .as_ref()
-            .map(|(msg, _)| Span::styled(format!(" {msg}"), theme::current().status_notice));
+            .map(|(msg, _)| Span::styled(format!(" {msg}"), theme.status_notice));
 
         // An error takes the whole bar over. The label saying the agent
         // approves everything has to survive that, so it is built out here
         // and both arms place it.
-        let yolo_span = ctx.yolo.then(|| {
-            Span::styled(
-                YOLO_LABEL,
-                theme::dim_style(theme::current().error, YOLO_DIM_FACTOR),
-            )
-        });
+        let yolo_span = ctx
+            .yolo
+            .then(|| Span::styled(YOLO_LABEL, theme.status_yolo));
+
+        let mut right_spans = Vec::new();
 
         match ctx.status {
             Status::Error { message: e, .. } => {
-                left_spans.push(Span::styled(format!(" {e}"), theme::current().error));
+                left_spans.push(Span::styled(format!(" {e}"), theme.error));
                 right_spans.extend(yolo_span);
             }
             _ => {
-                let pct = if ctx.stats.context_window > 0 {
-                    (ctx.stats.context_size as f64 / ctx.stats.context_window as f64 * 100.0) as u32
-                } else {
-                    0
-                };
-
-                let mut rest_spans = Vec::new();
-
-                if let Some(ref label) = ctx.thinking_label {
-                    rest_spans.push(Span::styled(
-                        format!(" [{label}]"),
-                        theme::current().status_dim,
+                if ctx.line.context {
+                    right_spans.push(Span::styled(
+                        format!(
+                            " {}/{}",
+                            compact_tokens(ctx.stats.context_size),
+                            compact_tokens(ctx.stats.context_window)
+                        ),
+                        theme.status_context,
                     ));
                 }
 
-                if ctx.fast {
-                    rest_spans.push(Span::styled(FAST_LABEL, theme::current().status_dim));
+                if ctx.line.cache
+                    && let Some(hit) = ctx.stats.cache_hit
+                {
+                    right_spans.push(Span::styled(
+                        format!(" {CACHE_HIT_GLYPH} {hit:.1}%"),
+                        theme.status_cache,
+                    ));
                 }
-                if ctx.workflow {
-                    rest_spans.push(Span::styled(WORKFLOW_LABEL, theme::current().status_dim));
+
+                if ctx.line.cost {
+                    match (
+                        ctx.stats.cost,
+                        ctx.stats.list_cost,
+                        &ctx.stats.subsidy_source,
+                    ) {
+                        (Some(cost), Some(list), Some(source)) if list > 0.0 => {
+                            right_spans
+                                .push(Span::styled(format!(" ${cost:.2}"), theme.status_cost));
+                            right_spans.push(Span::styled(
+                                format!(" (~${list:.2} {source})"),
+                                theme.status_cost,
+                            ));
+                        }
+                        (Some(cost), _, _) => right_spans
+                            .push(Span::styled(format!(" ${cost:.2}"), theme.status_cost)),
+                        (None, _, _) => {}
+                    }
+
+                    if let Some(global) = ctx.stats.global_cost.filter(|_| ctx.stats.show_global) {
+                        right_spans.push(Span::styled(
+                            format!(" \u{03a3}${global:.2}"),
+                            theme.status_cost,
+                        ));
+                    }
                 }
-                if ctx.restricted {
-                    rest_spans.push(Span::styled(RESTRICTED_LABEL, theme::current().status_dim));
+
+                for (label, shown) in [
+                    (FAST_LABEL, ctx.fast),
+                    (WORKFLOW_LABEL, ctx.workflow),
+                    (RESTRICTED_LABEL, ctx.restricted),
+                ] {
+                    if shown {
+                        right_spans.push(Span::styled(label, theme.status_badge));
+                    }
                 }
                 for (text, style) in &ctx.plugin_segments {
-                    rest_spans.push(Span::styled(
+                    right_spans.push(Span::styled(
                         format!(" [{text}]"),
                         theme::style_by_name(style),
                     ));
                 }
-                rest_spans.extend(yolo_span);
-
-                let context_text = format!(
-                    "  {}/{} ({}%)",
-                    format_tokens(ctx.stats.context_size),
-                    format_tokens(ctx.stats.context_window),
-                    pct,
-                );
-                let rest_text = match (
-                    ctx.stats.cost,
-                    ctx.stats.list_cost,
-                    &ctx.stats.subsidy_source,
-                ) {
-                    (Some(cost), Some(list), Some(source)) if list > 0.0 => {
-                        format!("{context_text} ${cost:.3} (~${list:.3} {source}) ")
-                    }
-                    (Some(cost), _, _) => format!("{context_text} ${cost:.3} "),
-                    (None, _, _) => format!("{context_text} "),
-                };
-                rest_spans.push(Span::styled(
-                    rest_text,
-                    Style::new().fg(theme::current().foreground),
-                ));
-
-                if let Some(global) = ctx.stats.global_cost.filter(|_| ctx.stats.show_global) {
-                    let global_text = format!(" \u{03a3}${global:.3} ");
-                    rest_spans.push(Span::styled(
-                        global_text,
-                        Style::new().fg(theme::current().foreground),
-                    ));
-                }
-
-                let reserved = left_spans
-                    .iter()
-                    .chain(rest_spans.iter())
-                    .chain(flash_span.iter())
-                    .map(Span::width)
-                    .sum::<usize>()
-                    + CWD_MODEL_SEPARATOR.width();
-                let available = (area.width as usize).saturating_sub(reserved);
-                let model = truncate_tail(ctx.model_id, available / 2);
-                let cwd = truncate_tail(&self.cwd_branch, available.saturating_sub(model.width()));
-
-                right_spans.push(Span::styled(cwd, theme::current().status_dim));
-                right_spans.push(Span::raw(CWD_MODEL_SEPARATOR));
-                right_spans.push(Span::styled(model, theme::current().status_dim));
-                right_spans.append(&mut rest_spans);
+                right_spans.extend(yolo_span);
             }
         }
 
-        left_spans.extend(flash_span);
+        if let Some(flash) = flash_span {
+            left_spans.push(flash);
+        }
+
+        let budget = (area.width as usize).saturating_sub(
+            left_spans.iter().map(Span::width).sum::<usize>()
+                + right_spans.iter().map(Span::width).sum::<usize>()
+                + usize::from(ctx.line.model as u8)
+                + usize::from(ctx.line.cwd as u8),
+        );
+        let model_budget = match (ctx.line.model, ctx.line.cwd) {
+            (true, true) => budget / 2,
+            (true, false) => budget,
+            _ => 0,
+        };
+        if ctx.line.model {
+            let model = truncate_tail(ctx.model_id, model_budget);
+            left_spans.insert(
+                model_at,
+                Span::styled(format!(" {model}"), theme.status_model),
+            );
+        }
+        if ctx.line.cwd {
+            let cwd = truncate_tail(&self.cwd_branch, budget.saturating_sub(model_budget));
+            right_spans.push(Span::styled(format!(" {cwd}"), theme.status_cwd));
+        }
 
         let [left_area, right_area] = Layout::horizontal([
             Constraint::Min(0),
@@ -351,6 +374,33 @@ impl StatusBar {
             Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
             right_area,
         );
+    }
+}
+
+/// The thinking level as filled bars out of [`THINKING_BARS`].
+fn thinking_bars(thinking: ThinkingConfig) -> u8 {
+    match thinking {
+        ThinkingConfig::Off => 0,
+        // The model picks its own depth, so the meter sits in the middle.
+        ThinkingConfig::Adaptive => 2,
+        ThinkingConfig::Effort(effort) => match effort {
+            Effort::Minimal | Effort::Low => 1,
+            Effort::Medium => 2,
+            Effort::High => 3,
+            Effort::XHigh | Effort::Max => THINKING_BARS.len() as u8,
+        },
+        // An explicit token budget asks for at least as much as max effort.
+        ThinkingConfig::Budget(_) => THINKING_BARS.len() as u8,
+    }
+}
+
+/// Token counts without decimals: 999, 223k, 1m. Truncating rather than
+/// rounding keeps a window at 999k from claiming a million it does not have.
+fn compact_tokens(tokens: u32) -> String {
+    match tokens {
+        t if t >= 1_000_000 => format!("{}m", t / 1_000_000),
+        t if t >= 1_000 => format!("{}k", t / 1_000),
+        t => t.to_string(),
     }
 }
 
@@ -385,14 +435,18 @@ fn collapse_home_with(path: &str, home: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// The folder alone, so the bar does not spend its right edge on a path the
+/// user already knows. The branch follows when there is one.
 fn cwd_branch_label() -> String {
     let cwd = env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| ".".into());
-    let label = collapse_home(&cwd);
+    let name = Path::new(&cwd)
+        .file_name()
+        .map_or_else(|| collapse_home(&cwd), |n| n.to_string_lossy().into_owned());
     match detect_branch(&cwd) {
-        Some(branch) => format!("{label}:{branch}"),
-        None => label,
+        Some(branch) => format!("{name}:{branch}"),
+        None => name,
     }
 }
 
@@ -472,12 +526,12 @@ mod tests {
     const LONG_FLASH: &str =
         "a plugin wrote part of this shell line: retype it yourself in a fresh input";
     const BAR_WIDTH: u16 = 120;
-    const MODEL_ID: &str = "test-model";
+    const MODEL_ID: &str = "test/test-model";
     const CONTEXT_SIZE: u32 = 12_000;
     const CHAT_COST: f64 = 0.25;
-    const CHAT_COST_TEXT: &str = "$0.250";
+    const CHAT_COST_TEXT: &str = "$0.25";
     const SESSION_COST: f64 = 1.5;
-    const SESSION_COST_TEXT: &str = "\u{03a3}$1.500";
+    const SESSION_COST_TEXT: &str = "\u{03a3}$1.50";
     const SIGMA: char = '\u{03a3}';
     const RETRY_MESSAGE: &str = "rate limited";
     const RETRY_ATTEMPT: u32 = 2;
@@ -526,6 +580,7 @@ mod tests {
             mode_label: "build".into(),
             mode_style: Style::new(),
             model_id: MODEL_ID,
+            thinking: ThinkingConfig::default(),
             stats: UsageStats {
                 global_cost,
                 context_size: CONTEXT_SIZE,
@@ -534,15 +589,16 @@ mod tests {
                 subsidy_source: None,
                 context_window: crate::components::TEST_CONTEXT_WINDOW,
                 show_global,
+                cache_hit: None,
             },
             auto_scroll: true,
             chat_name: None,
-            thinking_label: None,
             fast: false,
             workflow: false,
             restricted: false,
             yolo,
             plugin_segments: Vec::new(),
+            line: StatusLine::DEFAULT,
         }
     }
 
@@ -595,6 +651,54 @@ mod tests {
     #[test_case(false => false ; "a_prompting_session_stays_quiet")]
     fn the_bar_advertises_yolo(yolo: bool) -> bool {
         render(None, false, yolo).contains(YOLO_LABEL.trim())
+    }
+
+    #[test_case(ThinkingConfig::Off, 0 ; "off")]
+    #[test_case(ThinkingConfig::Adaptive, 2 ; "adaptive")]
+    #[test_case(ThinkingConfig::Effort(Effort::Minimal), 1 ; "minimal")]
+    #[test_case(ThinkingConfig::Effort(Effort::Low), 1 ; "low")]
+    #[test_case(ThinkingConfig::Effort(Effort::Medium), 2 ; "medium")]
+    #[test_case(ThinkingConfig::Effort(Effort::High), 3 ; "high")]
+    #[test_case(ThinkingConfig::Effort(Effort::XHigh), 4 ; "xhigh")]
+    #[test_case(ThinkingConfig::Effort(Effort::Max), 4 ; "max")]
+    #[test_case(ThinkingConfig::Budget(10_000), 4 ; "budget")]
+    fn the_thinking_meter_lights_up_to_the_level(thinking: ThinkingConfig, expected: u8) {
+        assert_eq!(thinking_bars(thinking), expected);
+    }
+
+    #[test]
+    fn the_bar_shows_compact_context_and_the_cache_share() {
+        let mut ctx = context(&Status::Idle, None, false, false);
+        ctx.stats.cache_hit = Some(99.7);
+
+        let text = draw(&ctx);
+
+        assert!(text.contains("12k/200k"), "{text}");
+        assert!(text.contains('\u{21bb}'), "{text}");
+        assert!(text.contains("99.7%"), "{text}");
+    }
+
+    #[test]
+    fn every_status_piece_can_be_hidden() {
+        let mut ctx = context(&Status::Idle, None, true, false);
+        ctx.stats.cache_hit = Some(99.7);
+        ctx.line = StatusLine {
+            mode: false,
+            model: false,
+            thinking: false,
+            context: false,
+            cache: false,
+            cost: false,
+            cwd: false,
+        };
+
+        let text = draw(&ctx);
+
+        assert!(!text.contains("build"), "{text}");
+        assert!(!text.contains(MODEL_ID), "{text}");
+        assert!(!text.contains("12k/200k"), "{text}");
+        assert!(!text.contains('\u{21bb}'), "{text}");
+        assert!(!text.contains('$'), "{text}");
     }
 
     /// The path and the model are there all day, so a message answering

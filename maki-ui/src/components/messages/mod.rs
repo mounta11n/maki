@@ -30,7 +30,7 @@ use crate::splash::{ColorTransition, Splash};
 use crate::terminal_image;
 use crate::theme;
 use crate::update;
-use maki_config::{ClockFormat, ThinkingLines, ToolOutputLines, UiConfig};
+use maki_config::{ClockFormat, ThinkingLines, ToolOutputLines, ToolRow, UiConfig};
 use ratatui_image::picker::Picker;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -112,6 +112,7 @@ pub struct MessagesPanel {
     /// warm cache.
     watched_bufs: VecDeque<(String, BufWatch)>,
     tool_output_lines: ToolOutputLines,
+    tool_row: ToolRow,
     lua_event_handle: EventHandle,
     restore_event_tx: Option<EventSender>,
     /// Calls whose restore waits until their segment nears the viewport, so
@@ -175,6 +176,7 @@ impl MessagesPanel {
             live_bufs: HashMap::new(),
             watched_bufs: VecDeque::new(),
             tool_output_lines: ui_config.tool_output_lines,
+            tool_row: ui_config.tool,
             lua_event_handle,
             restore_event_tx: None,
             pending_restores: HashSet::new(),
@@ -1170,6 +1172,14 @@ impl MessagesPanel {
             let highlight = self.highlight_segment == Some(i);
             let style = if seg.tool_id.is_some() {
                 Some(theme::current().tool_bg)
+            } else if seg.assistant
+                || seg.msg_index.is_some_and(|idx| {
+                    self.messages
+                        .get(idx)
+                        .is_some_and(|m| matches!(&m.role, DisplayRole::Assistant))
+                })
+            {
+                Some(theme::current().assistant_bg)
             } else if seg.msg_index.is_some_and(|idx| {
                 self.messages
                     .get(idx)
@@ -1243,17 +1253,21 @@ impl MessagesPanel {
             let drawn_collapsed = collapsed.is_some();
             let lines =
                 collapsed.unwrap_or_else(|| self.streaming_thinking.render_lines(width).to_vec());
-            self.push_live_segment(lines, drawn_collapsed);
+            self.push_live_segment(lines, drawn_collapsed, false);
         }
         if !self.streaming_text.is_empty() {
             let lines = self.streaming_text.render_lines(width).to_vec();
-            self.push_live_segment(lines, false);
+            self.push_live_segment(lines, false, true);
         }
     }
 
-    fn push_live_segment(&mut self, lines: Vec<Line<'static>>, collapsed: bool) {
+    fn push_live_segment(&mut self, lines: Vec<Line<'static>>, collapsed: bool, assistant: bool) {
         self.cache.push_spacer_if_needed();
-        let mut seg = Segment::with_lines(lines, None);
+        let mut seg = if assistant {
+            Segment::assistant(lines)
+        } else {
+            Segment::with_lines(lines, None)
+        };
         seg.truncation.output = collapsed;
         self.cache.push(seg);
     }
@@ -1530,6 +1544,7 @@ impl MessagesPanel {
             started_at: self.started_at,
             width: body_width(self.viewport_width),
             tool_output_lines: &self.tool_output_lines,
+            tool_row: self.tool_row,
         }
     }
 
@@ -1575,11 +1590,9 @@ impl MessagesPanel {
         if let Some(header) = tl.lines.first_mut() {
             let running = status == ToolStatus::InProgress;
             let hint = (msg.movable && running).then_some(MOVABLE_HINT);
-            let usage = msg
-                .turn_usage
-                .as_deref()
-                .filter(|_| msg.timestamp.is_some());
-            append_right_info(header, hint, usage, msg.timestamp.as_deref(), rctx.width);
+            let usage = msg.turn_usage.as_deref().filter(|_| rctx.tool_row.usage);
+            let timestamp = msg.timestamp.as_deref().filter(|_| rctx.tool_row.timestamp);
+            append_right_info(header, hint, usage, timestamp, rctx.width);
         }
         tl
     }

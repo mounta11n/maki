@@ -4,7 +4,8 @@ use std::sync::Arc;
 use maki_agent::tools::ToolRegistry;
 use maki_config::{
     AgentConfig, ConfigField, DEFAULT_MAX_LOG_FILES, DEFAULT_MAX_OUTPUT_LINES, NetConfig,
-    ProviderConfig, StorageConfig, TOP_LEVEL_FIELDS, TelemetryConfig, ToolOutputLines, UiConfig,
+    ProviderConfig, StatusLine, StorageConfig, TOP_LEVEL_FIELDS, TelemetryConfig, ToolOutputLines,
+    ToolRow, UiConfig,
 };
 use maki_lua::{PluginHost, PluginOptionSpecs};
 
@@ -154,6 +155,23 @@ fn write_theme_section(out: &mut String) {
          user_text = {{ fg = \"foreground\" }}\n\
          user_bg = {{ bg = \"#1d2021\" }}\n\
          ```\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "Assistant messages use `assistant` for the body and `assistant_bg` for \
+         the full-width background behind it.\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "The bottom bar reads `status_model`, `status_thinking` for the filled \
+         thinking bars (the empty ones use `status_dim`), `status_context`, \
+         `status_cache`, `status_cost`, `status_cwd` and `status_yolo`. \
+         `status_badge` colors the `[fast]`, `[workflow]` and `[restricted]` \
+         badges. Each falls back to the style it replaced. The mode label \
+         takes its color from the palette keys `mode_build`, `mode_plan` and \
+         `mode_bash`.\n"
     )
     .unwrap();
     writeln!(
@@ -358,6 +376,57 @@ fn write_tool_output_section(out: &mut String) {
     writeln!(out).unwrap();
 }
 
+fn write_tool_row_section(out: &mut String) {
+    writeln!(out, "### `ui.tool`\n").unwrap();
+    writeln!(
+        out,
+        "What a tool call draws besides its output. Every switch defaults to \
+         true, so a row keeps the command it ran, the turn's usage, the clock \
+         time and the count behind its title.\n"
+    )
+    .unwrap();
+    writeln!(out, "| Field | Default | Description |").unwrap();
+    writeln!(out, "|-------|---------|-------------|").unwrap();
+    for (field, default) in ToolRow::FIELD_DEFAULTS {
+        let description = match *field {
+            "command" => "Echo the command or code the tool ran above its output",
+            "usage" => "Show the turn's token usage and cost on the row",
+            "timestamp" => "Show the clock time on the row",
+            "annotation" => "Show the count a tool appends to its title, like `(9 lines)`",
+            _ => "",
+        };
+        writeln!(out, "| `{field}` | {default} | {description} |").unwrap();
+    }
+    writeln!(out).unwrap();
+}
+
+fn write_status_section(out: &mut String) {
+    writeln!(out, "### `ui.status`\n").unwrap();
+    writeln!(
+        out,
+        "Which pieces the bottom bar shows. Every switch defaults to true. \
+         `[YOLO]` is not listed: it stays while YOLO mode is on, so an \
+         approval-free session never looks like a prompting one.\n"
+    )
+    .unwrap();
+    writeln!(out, "| Field | Default | Description |").unwrap();
+    writeln!(out, "|-------|---------|-------------|").unwrap();
+    for (field, default) in StatusLine::FIELD_DEFAULTS {
+        let description = match *field {
+            "mode" => "Show the mode, like `[build]`",
+            "model" => "Show the provider and model, like `anthropic/claude-sonnet-4-5`",
+            "thinking" => "Show the thinking level as four bars",
+            "context" => "Show used and total context, like `223k/1m`",
+            "cache" => "Show the share of input tokens served from the cache",
+            "cost" => "Show the chat's cost and, with subagents, the session total",
+            "cwd" => "Show the folder and its git branch, like `maki:main`",
+            _ => "",
+        };
+        writeln!(out, "| `{field}` | {default} | {description} |").unwrap();
+    }
+    writeln!(out).unwrap();
+}
+
 pub fn generate() -> String {
     let mut out = String::with_capacity(4096);
 
@@ -440,6 +509,8 @@ All fields are optional. Typos in field names cause an error right away.
     write_section(&mut out, "[ui]", UiConfig::FIELDS);
     write_theme_section(&mut out);
     write_tool_output_section(&mut out);
+    write_tool_row_section(&mut out);
+    write_status_section(&mut out);
     write_section(&mut out, "[agent]", AgentConfig::FIELDS);
     write_section(&mut out, "[provider]", ProviderConfig::FIELDS);
     write_section(&mut out, "[storage]", StorageConfig::FIELDS);

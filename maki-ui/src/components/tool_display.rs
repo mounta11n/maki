@@ -5,7 +5,7 @@ use crate::animation::spinner_str;
 use crate::theme;
 use code_view::RenderLimits;
 use code_view::SectionFlags;
-use maki_config::{ClockFormat, ToolOutputLines};
+use maki_config::{ClockFormat, ToolOutputLines, ToolRow};
 
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -21,7 +21,8 @@ use jiff::tz::TimeZone;
 use crate::markdown::{should_truncate, text_to_lines, truncate_output, truncation_notice};
 use maki_agent::tools::is_timeout_annotation;
 use maki_agent::{
-    BufferSnapshot, InstructionBlock, SnapshotSpan, SpanColor, SpanStyle, ToolInput, ToolOutput,
+    BufferSnapshot, InstructionBlock, SnapshotLine, SnapshotSpan, SpanColor, SpanStyle, ToolInput,
+    ToolOutput,
 };
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -32,6 +33,7 @@ pub struct RenderCtx<'a> {
     pub started_at: Instant,
     pub width: u16,
     pub tool_output_lines: &'a ToolOutputLines,
+    pub tool_row: ToolRow,
 }
 
 pub const TOOL_INDICATOR: &str = "● ";
@@ -53,6 +55,8 @@ pub(crate) const SPINNER_STYLE_NAME: &str = "spinner";
 pub(crate) const SPINNER_STYLE_PREFIX: &str = "spinner:";
 
 const CODE_OUTPUT_DIVIDER: &str = "────────────";
+const RULE_CHAR: char = '─';
+const MIN_RULE_WIDTH: usize = 2;
 const ANNOTATION_SEP: &str = " · ";
 /// Instruction blocks have no tool of their own, so they render under this name.
 const INSTRUCTIONS_TOOL: &str = "load";
@@ -142,6 +146,9 @@ pub struct ToolLines {
     /// Index of the first live-buffer snapshot line, recorded in the same
     /// pass that lays out `lines`, so click rows can never drift from them.
     pub snapshot_base: Option<usize>,
+    /// Snapshot lines dropped above the drawn ones, so a click row still maps
+    /// to its line in the tool's buffer.
+    pub snapshot_head: usize,
     pub truncation: SectionFlags,
     pub elapsed: Option<ElapsedSpan>,
 }
@@ -461,6 +468,7 @@ struct ToolLineBuilder {
     lines: Vec<Line<'static>>,
     spinner_lines: Vec<(usize, usize)>,
     snapshot_base: Option<usize>,
+    snapshot_head: usize,
     content_range: (usize, usize),
     width: u16,
     truncation: SectionFlags,
@@ -482,6 +490,7 @@ impl ToolLineBuilder {
             lines: Vec::new(),
             spinner_lines: Vec::new(),
             snapshot_base: None,
+            snapshot_head: 0,
             content_range: (0, 0),
             width,
             truncation: SectionFlags::default(),
@@ -608,12 +617,22 @@ impl ToolLineBuilder {
         }
     }
 
-    fn push_snapshot(&mut self, snapshot: &BufferSnapshot, started_at: Instant) {
+    fn push_snapshot(&mut self, snapshot: &BufferSnapshot, started_at: Instant, drop_head: bool) {
         let base = self.lines.len();
         self.snapshot_base = Some(base);
+        self.snapshot_head = if drop_head {
+            snapshot.head.min(snapshot.lines.len())
+        } else {
+            0
+        };
+        let snapshot = if drop_head {
+            Cow::Owned(without_head(snapshot))
+        } else {
+            Cow::Borrowed(snapshot)
+        };
         let total = snapshot.lines.len();
         let frame = spinner_str(started_at.elapsed().as_millis());
-        let (lines, spinners) = snapshot_to_lines_range(snapshot, 0..total, frame, self.indicator);
+        let (lines, spinners) = snapshot_to_lines_range(&snapshot, 0..total, frame, self.indicator);
         self.lines.extend(lines);
         self.spinner_lines
             .extend(spinners.into_iter().map(|(line, span)| (base + line, span)));
@@ -640,6 +659,7 @@ impl ToolLineBuilder {
             gutter,
             gutter_spins: matches!(self.indicator, Indicator::InProgress),
             snapshot_base: self.snapshot_base,
+            snapshot_head: self.snapshot_head,
             truncation: self.truncation,
             elapsed: self.elapsed,
         }
@@ -652,6 +672,32 @@ fn push_text_lines(lines: &mut Vec<Line<'static>>, text: &str) {
         text.lines()
             .map(|line| Line::from(Span::styled(line.to_owned(), style))),
     );
+}
+
+/// Drops the lines that echo what a call runs, and the rule below them, so a
+/// tool row can keep its title and output alone.
+fn without_head(snapshot: &BufferSnapshot) -> BufferSnapshot {
+    let head = snapshot.head.min(snapshot.lines.len());
+    let mut lines = snapshot.lines[head..].to_vec();
+    if head > 0 && lines.first().is_some_and(is_rule) {
+        lines.remove(0);
+    }
+    BufferSnapshot {
+        lines: Arc::new(lines),
+        head: 0,
+    }
+}
+
+fn is_rule(line: &SnapshotLine) -> bool {
+    let chars = line.spans.iter().flat_map(|s| s.text.chars());
+    let mut width = 0;
+    for c in chars {
+        if c != RULE_CHAR {
+            return false;
+        }
+        width += 1;
+    }
+    width >= MIN_RULE_WIDTH
 }
 
 /// Bakes snapshot spans onto `out`. `"spinner"`-styled spans bake to the
@@ -801,12 +847,13 @@ pub fn build_tool_lines(
     if let Some(badge) = &msg.background {
         b.push_header(tool_name, header, None, msg.render_header.as_ref());
         b.push_background_annotation(badge);
-        if let Some(head) = msg
-            .render_snapshot
-            .as_ref()
-            .and_then(BufferSnapshot::head_only)
+        if rctx.tool_row.command
+            && let Some(head) = msg
+                .render_snapshot
+                .as_ref()
+                .and_then(BufferSnapshot::head_only)
         {
-            b.push_snapshot(&head, rctx.started_at);
+            b.push_snapshot(&head, rctx.started_at, false);
         }
         return b.finish(rctx.started_at, None, None);
     }
@@ -814,12 +861,14 @@ pub fn build_tool_lines(
     b.push_header(
         tool_name,
         header,
-        msg.annotation.as_deref(),
+        msg.annotation
+            .as_deref()
+            .filter(|_| rctx.tool_row.annotation),
         msg.render_header.as_ref(),
     );
     let has_snapshot = msg.render_snapshot.is_some();
     b.push_code_content(
-        msg.tool_input.as_deref(),
+        msg.tool_input.as_deref().filter(|_| rctx.tool_row.command),
         if has_snapshot {
             None
         } else {
@@ -827,7 +876,7 @@ pub fn build_tool_lines(
         },
     );
     let show_output = if let Some(ref snapshot) = msg.render_snapshot {
-        b.push_snapshot(snapshot, rctx.started_at);
+        b.push_snapshot(snapshot, rctx.started_at, !rctx.tool_row.command);
         // A denial can land while the snapshot still shows only the
         // pre-permission script preview, so the error goes below it.
         // But a collapsed snapshot keeps just a window of the output,
@@ -1042,6 +1091,7 @@ mod tests {
             started_at: Instant::now(),
             width,
             tool_output_lines: &TOL,
+            tool_row: ToolRow::DEFAULT,
         }
     }
 
@@ -1489,6 +1539,46 @@ mod tests {
         assert!(
             text.contains("import asyncio"),
             "search must index the rendered snapshot body, got: {text}"
+        );
+    }
+
+    #[test]
+    fn hiding_the_command_drops_the_echoed_lines_and_keeps_the_click_row() {
+        const COMMAND: &str = "echo hi";
+        const OUTPUT: &str = "hi";
+        const RULE: &str = "──────";
+
+        let mut snapshot = make_snapshot(vec![
+            vec![SnapshotSpan {
+                text: COMMAND.into(),
+                style: SpanStyle::Default,
+            }],
+            vec![SnapshotSpan {
+                text: RULE.into(),
+                style: SpanStyle::Named("dim".into()),
+            }],
+            vec![SnapshotSpan {
+                text: OUTPUT.into(),
+                style: SpanStyle::Default,
+            }],
+        ]);
+        snapshot.head = 1;
+        let msg = snapshot_msg(snapshot);
+        let mut rctx = test_rctx(80);
+        rctx.tool_row = ToolRow {
+            command: false,
+            ..ToolRow::DEFAULT
+        };
+
+        let tl = build_tool_lines(&msg, ToolStatus::Success, &rctx, SectionFlags::default());
+
+        let text = lines_text(&tl);
+        assert!(!text.contains(COMMAND), "{text}");
+        assert!(!text.contains(RULE), "{text}");
+        assert!(text.contains(OUTPUT), "{text}");
+        assert_eq!(
+            tl.snapshot_head, 1,
+            "a click row has to skip the lines that were dropped"
         );
     }
 

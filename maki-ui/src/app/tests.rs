@@ -2315,7 +2315,7 @@ fn status_bar_sigma_draws_the_session_cost() {
     app.update(sub_turn_complete());
 
     let total = app.state.cost.expect("both turns were priced");
-    let sigma = format!("\u{03a3}${total:.3}");
+    let sigma = format!("\u{03a3}${total:.2}");
     assert!(
         rendered(&mut app).contains(&sigma),
         "{SIGMA_MISSING}: {sigma}"
@@ -9964,7 +9964,7 @@ fn bash_prefix_overrides_mode() {
     let mut app = test_app();
 
     app.input_box.set_input("! ls");
-    assert_eq!(&*app.mode_label().0, "[BASH]");
+    assert_eq!(&*app.mode_label().0, "[bash]");
 
     app.update(Msg::Key(key(KeyCode::Tab)));
     assert_eq!(
@@ -9974,7 +9974,7 @@ fn bash_prefix_overrides_mode() {
     );
 
     app.input_box.set_input("ls");
-    assert_eq!(&*app.mode_label().0, "[BUILD]");
+    assert_eq!(&*app.mode_label().0, "[build]");
 }
 
 #[test]

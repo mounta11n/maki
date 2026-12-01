@@ -96,7 +96,7 @@ theme = { light = "catppuccin_latte", dark = "catppuccin_macchiato" }
 
 Maki asks the terminal for its background color once at startup, and uses `dark` if it gets no answer. Restart Maki after your terminal switches between light and dark.
 
-Available themes: `ayu_dark`, `ayu_light`, `ayu_mirage`, `carbonfox`, `catppuccin_frappe`, `catppuccin_latte`, `catppuccin_macchiato`, `catppuccin_mocha`, `dark_daltonized`, `dracula`, `everforest_dark`, `fleet_dark`, `github_dark`, `gruvbox`, `gruvbox_light`, `kanagawa`, `kanagawa_ink`, `kanagawa_plum`, `material_darker`, `monokai_pro`, `night_owl`, `nightfox`, `nord`, `onedark`, `rose_pine`, `rose_pine_dawn`, `rose_pine_midnight`, `rose_pine_moon`, `solarized_dark`, `solarized_light`, `system`, `tokyonight`, `vscode_dark_plus`, `zenburn`.
+Available themes: `ayu_dark`, `ayu_light`, `ayu_mirage`, `calm`, `carbonfox`, `catppuccin_frappe`, `catppuccin_latte`, `catppuccin_macchiato`, `catppuccin_mocha`, `dark_daltonized`, `dracula`, `everforest_dark`, `fleet_dark`, `github_dark`, `gruvbox`, `gruvbox_light`, `kanagawa`, `kanagawa_ink`, `kanagawa_plum`, `material_darker`, `monokai_pro`, `night_owl`, `nightfox`, `nord`, `onedark`, `rose_pine`, `rose_pine_dawn`, `rose_pine_midnight`, `rose_pine_moon`, `solarized_dark`, `solarized_light`, `system`, `tokyonight`, `vscode_dark_plus`, `zenburn`.
 
 You can add your own themes too. Drop a `<name>.toml` file into `themes/` inside your Maki config directory, for example `~/.config/maki/themes/`. If it reuses a built-in name, yours wins.
 
@@ -109,6 +109,10 @@ user = { fg = "blue" }
 user_text = { fg = "foreground" }
 user_bg = { bg = "#1d2021" }
 ```
+
+Assistant messages use `assistant` for the body and `assistant_bg` for the full-width background behind it.
+
+The bottom bar reads `status_model`, `status_thinking` for the filled thinking bars (the empty ones use `status_dim`), `status_context`, `status_cache`, `status_cost`, `status_cwd` and `status_yolo`. `status_badge` colors the `[fast]`, `[workflow]` and `[restricted]` badges. Each falls back to the style it replaced. The mode label takes its color from the palette keys `mode_build`, `mode_plan` and `mode_bash`.
 
 Diff signs use `diff_old_sign` and `diff_new_sign`, which default to `diff_old` and `diff_new`. These styles are applied after `code_block`, so their properties take precedence. Diff gutters use `diff_old_line_nr` and `diff_new_line_nr`, which default to `diff_line_nr`.
 
@@ -137,6 +141,31 @@ With 0 you see only the header. The read, index and list tools default to 0, bec
 | `write` | 5 | edit, edit_lines, insert_lines, memory, multiedit, write |
 | `web` | 3 | webfetch, websearch |
 | `other` | 3 | Every other tool, MCP tools included |
+
+### `ui.tool`
+
+What a tool call draws besides its output. Every switch defaults to true, so a row keeps the command it ran, the turn's usage, the clock time and the count behind its title.
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `command` | true | Echo the command or code the tool ran above its output |
+| `usage` | true | Show the turn's token usage and cost on the row |
+| `timestamp` | true | Show the clock time on the row |
+| `annotation` | true | Show the count a tool appends to its title, like `(9 lines)` |
+
+### `ui.status`
+
+Which pieces the bottom bar shows. Every switch defaults to true. `[YOLO]` is not listed: it stays while YOLO mode is on, so an approval-free session never looks like a prompting one.
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `mode` | true | Show the mode, like `[build]` |
+| `model` | true | Show the provider and model, like `anthropic/claude-sonnet-4-5` |
+| `thinking` | true | Show the thinking level as four bars |
+| `context` | true | Show used and total context, like `223k/1m` |
+| `cache` | true | Show the share of input tokens served from the cache |
+| `cost` | true | Show the chat's cost and, with subagents, the session total |
+| `cwd` | true | Show the folder and its git branch, like `maki:main` |
 
 ### `agent`
 
