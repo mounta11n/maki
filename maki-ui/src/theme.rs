@@ -480,6 +480,10 @@ pub struct Theme {
     pub status_cwd: Style,
     pub status_badge: Style,
     pub status_yolo: Style,
+    /// `None` keeps the mode's own color, which the input border shares.
+    pub status_mode: Option<Style>,
+    /// `None` keeps `spinner`, which tool rows share.
+    pub status_spinner: Option<Style>,
     pub bold: Style,
     pub italic: Style,
     pub bold_italic: Style,
@@ -908,6 +912,8 @@ impl Theme {
                 .unwrap_or_else(|| {
                     dim_toward(style("error"), color("background"), YOLO_DIM_FACTOR)
                 }),
+            status_mode: ui.get("status_mode").map(|d| resolve_style(d, &palette)),
+            status_spinner: ui.get("status_spinner").map(|d| resolve_style(d, &palette)),
             bold: bold_style,
             italic: ui
                 .get("italic")
@@ -1131,6 +1137,25 @@ mod tests {
         assert_eq!(t.diff_old.bg, Some(Color::Rgb(0x4D, 0x1F, 0x1F)));
         assert_eq!(t.diff_new.bg, Some(Color::Rgb(0x1F, 0x3D, 0x1F)));
         assert_eq!(t.input_border.fg, Some(Color::Rgb(0x62, 0x72, 0xa4)));
+    }
+
+    #[test_case(false ; "unset_keeps_the_mode_color_and_spinner")]
+    #[test_case(true  ; "set_overrides_both")]
+    fn status_mode_and_spinner(overridden: bool) {
+        let keys = if overridden {
+            "status_mode = { fg = \"red\" }\nstatus_spinner = { fg = \"green\" }\n"
+        } else {
+            ""
+        };
+        let toml = format!("[palette]\nred = \"#ff0000\"\ngreen = \"#00ff00\"\n[ui]\n{keys}");
+        let t = Theme::from_toml(&toml).expect("theme must parse");
+
+        assert_eq!(t.status_mode.is_some(), overridden);
+        assert_eq!(t.status_spinner.is_some(), overridden);
+        if overridden {
+            assert_eq!(t.status_mode.unwrap().fg, Some(Color::Rgb(0xff, 0, 0)));
+            assert_eq!(t.status_spinner.unwrap().fg, Some(Color::Rgb(0, 0xff, 0)));
+        }
     }
 
     #[test]

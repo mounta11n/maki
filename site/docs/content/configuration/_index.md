@@ -112,7 +112,7 @@ user_bg = { bg = "#1d2021" }
 
 Assistant messages use `assistant` for the body and `assistant_bg` for the full-width background behind it.
 
-The bottom bar reads `status_model`, `status_thinking` for the filled thinking bars (the empty ones use `status_dim`), `status_context`, `status_cache`, `status_cost`, `status_cwd` and `status_yolo`. `status_badge` colors the `[fast]`, `[workflow]` and `[restricted]` badges. Each falls back to the style it replaced. The mode label takes its color from the palette keys `mode_build`, `mode_plan` and `mode_bash`.
+The bottom bar reads `status_model`, `status_thinking` for the filled thinking bars (the empty ones use `status_dim`), `status_context`, `status_cache`, `status_cost`, `status_cwd` and `status_yolo`. `status_badge` colors the `[fast]`, `[workflow]` and `[restricted]` badges, `status_mode` the mode label, and `status_spinner` the working spinner. Each falls back to the style it replaced: the mode label to the palette keys `mode_build`, `mode_plan` and `mode_bash`, the spinner to `spinner`.
 
 Diff signs use `diff_old_sign` and `diff_new_sign`, which default to `diff_old` and `diff_new`. These styles are applied after `code_block`, so their properties take precedence. Diff gutters use `diff_old_line_nr` and `diff_new_line_nr`, which default to `diff_line_nr`.
 

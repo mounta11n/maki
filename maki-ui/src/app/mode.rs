@@ -189,8 +189,9 @@ impl App {
                 Mode::Plan => "[plan]".into(),
             }
         };
-        let style = Style::new()
-            .fg(self.effective_mode_color())
+        let style = theme::current()
+            .status_mode
+            .unwrap_or_else(|| Style::new().fg(self.effective_mode_color()))
             .add_modifier(Modifier::BOLD);
         (label, style)
     }

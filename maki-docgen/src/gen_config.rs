@@ -169,9 +169,10 @@ fn write_theme_section(out: &mut String) {
          thinking bars (the empty ones use `status_dim`), `status_context`, \
          `status_cache`, `status_cost`, `status_cwd` and `status_yolo`. \
          `status_badge` colors the `[fast]`, `[workflow]` and `[restricted]` \
-         badges. Each falls back to the style it replaced. The mode label \
-         takes its color from the palette keys `mode_build`, `mode_plan` and \
-         `mode_bash`.\n"
+         badges, `status_mode` the mode label, and `status_spinner` the \
+         working spinner. Each falls back to the style it replaced: the mode \
+         label to the palette keys `mode_build`, `mode_plan` and `mode_bash`, \
+         the spinner to `spinner`.\n"
     )
     .unwrap();
     writeln!(

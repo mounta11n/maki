@@ -188,9 +188,16 @@ impl StatusBar {
         let theme = theme::current();
         let mut left_spans = Vec::new();
 
+        if let Some(name) = ctx.chat_name {
+            left_spans.push(Span::styled(format!("[{name}]"), theme.status_dim));
+        }
+
         if ctx.motion.working {
             let ch = spinner_frame(self.started_at.elapsed().as_millis());
-            left_spans.push(Span::styled(format!(" {ch}"), theme.spinner));
+            left_spans.push(Span::styled(
+                format!(" {ch}"),
+                theme.status_spinner.unwrap_or(theme.spinner),
+            ));
         }
 
         if ctx.motion.restoring {
@@ -201,10 +208,6 @@ impl StatusBar {
         if ctx.line.mode {
             left_spans.push(Span::styled(format!(" {}", ctx.mode_label), ctx.mode_style));
         }
-
-        // Where the model goes if it is shown: right after the mode, before
-        // the thinking meter.
-        let model_at = left_spans.len();
 
         if ctx.line.thinking {
             left_spans.push(Span::raw(" "));
@@ -219,16 +222,17 @@ impl StatusBar {
             }
         }
 
-        if let Some(name) = ctx.chat_name {
-            left_spans.push(Span::styled(format!(" [{name}]"), theme.status_dim));
-        }
+        // Where the model goes if it is shown: after the thinking meter.
+        let model_at = left_spans.len();
+
+        let mut notice_spans = Vec::new();
 
         if !ctx.auto_scroll {
-            left_spans.push(Span::styled(" auto-scroll paused", theme.status_dim));
+            notice_spans.push(Span::styled(" auto-scroll paused", theme.status_dim));
         }
 
         if let Some(retry) = ctx.motion.retry {
-            left_spans.push(Span::styled(
+            notice_spans.push(Span::styled(
                 format!(" {}", retry.message),
                 theme.status_retry_error,
             ));
@@ -244,16 +248,15 @@ impl StatusBar {
             } else {
                 String::new()
             };
-            left_spans.push(Span::styled(
+            notice_spans.push(Span::styled(
                 format!(" · retrying{countdown} (#{})", retry.attempt),
                 theme.status_retry_info,
             ));
         }
 
-        let flash_span = self
-            .flash
-            .as_ref()
-            .map(|(msg, _)| Span::styled(format!(" {msg}"), theme.status_notice));
+        if let Some((msg, _)) = &self.flash {
+            notice_spans.push(Span::styled(format!(" {msg}"), theme.status_notice));
+        }
 
         // An error takes the whole bar over. The label saying the agent
         // approves everything has to survive that, so it is built out here
@@ -334,20 +337,19 @@ impl StatusBar {
             }
         }
 
-        if let Some(flash) = flash_span {
-            left_spans.push(flash);
-        }
         left_spans.extend(right_spans);
 
-        // One flowing line: mode, model, meter, numbers, badges, then a single
-        // gap before the folder. The model and the folder shrink to keep that
-        // gap, so a long one can never push the cost off the bar.
+        // One flowing line: tab, mode, meter, model, numbers and badges, then
+        // a single gap before the notices and the folder cluster. The model
+        // and the folder shrink to keep that gap, so a long one can never push
+        // the cost off the bar.
         let width = area.width as usize;
         let fixed = left_spans.iter().map(Span::width).sum::<usize>();
         let model_space = usize::from(ctx.line.model as u8);
         let yolo_width = yolo_span.as_ref().map_or(0, |s| s.width());
-        let gap = usize::from((ctx.line.cwd || ctx.yolo) as u8);
-        let available = width.saturating_sub(fixed + model_space + yolo_width + gap);
+        let notice_width = notice_spans.iter().map(Span::width).sum::<usize>();
+        let gap = usize::from((ctx.line.cwd || ctx.yolo || !notice_spans.is_empty()) as u8);
+        let available = width.saturating_sub(fixed + model_space + yolo_width + notice_width + gap);
         let model_budget = match (ctx.line.model, ctx.line.cwd) {
             (true, true) => available / 2,
             (true, false) => available,
@@ -367,18 +369,20 @@ impl StatusBar {
             );
         }
 
-        // The folder keeps the `[YOLO]` badge glued to its left, so the gap
-        // lands before the pair and neither can drift to the other side.
+        // The folder keeps the notices and the `[YOLO]` badge glued to its
+        // left, so the gap lands before the cluster and none of them can drift
+        // to the other side.
         let cwd = ctx
             .line
             .cwd
             .then(|| truncate_tail(&self.cwd_branch, cwd_budget).into_owned());
-        let cluster_width = yolo_width + cwd.as_ref().map_or(0, |c| c.width());
+        let cluster_width = notice_width + yolo_width + cwd.as_ref().map_or(0, |c| c.width());
         if cluster_width > 0 {
             let used = left_spans.iter().map(Span::width).sum::<usize>();
             let pad = width.saturating_sub(used + cluster_width).max(1);
             left_spans.push(Span::raw(" ".repeat(pad)));
         }
+        left_spans.extend(notice_spans);
         if let Some(yolo) = yolo_span {
             left_spans.push(yolo);
         }
@@ -594,6 +598,52 @@ mod tests {
         let text = draw(&ctx);
         let mut last = 0;
         for piece in ["build", MODEL_ID, "12k/200k", "99.7%", "$0.25", "[YOLO]"] {
+            let at = text
+                .find(piece)
+                .unwrap_or_else(|| panic!("{piece} missing: {text}"));
+            assert!(at >= last, "{piece} is out of order: {text}");
+            last = at;
+        }
+    }
+
+    /// The tab name is the bar's first word, so a glance lands on the chat
+    /// before anything else. The meter sits between the mode and the model
+    /// because it qualifies the model, not the chat.
+    #[test]
+    fn the_tab_opens_the_bar_and_the_meter_precedes_the_model() {
+        let mut ctx = context(&Status::Idle, None, false, false);
+        ctx.chat_name = Some("Main");
+        ctx.thinking = ThinkingConfig::Effort(Effort::High);
+
+        let text = draw(&ctx);
+        let tab = text.find("[Main]").expect("tab missing");
+        let mode = text.find("build").expect("mode missing");
+        let meter = text.find(THINKING_BARS[0]).expect("meter missing");
+        let model = text.find(MODEL_ID).expect("model missing");
+
+        assert_eq!(tab, 0, "the tab has to open the bar: {text}");
+        assert!(mode < meter && meter < model, "mode, meter, model: {text}");
+    }
+
+    /// Notices answer what just happened, so they belong at the right edge
+    /// next to the folder and ahead of the badges that describe the session.
+    #[test]
+    fn notices_sit_at_the_right_edge_before_the_badges() {
+        let mut bar = StatusBar::new(FLASH_TTL);
+        bar.cwd_branch = "maki:custom".into();
+        bar.flash(FLASH_MSG.into());
+        let mut ctx = context(&Status::Idle, None, false, true);
+        ctx.auto_scroll = false;
+
+        let text = draw_bar(&bar, &ctx);
+        let mut last = 0;
+        for piece in [
+            CHAT_COST_TEXT,
+            "auto-scroll paused",
+            FLASH_MSG,
+            YOLO_LABEL,
+            "maki:custom",
+        ] {
             let at = text
                 .find(piece)
                 .unwrap_or_else(|| panic!("{piece} missing: {text}"));
