@@ -3,9 +3,7 @@
 //! is collapsed.
 
 use crate::components::tool_display::thinking_style;
-use crate::markdown::{
-    EXPAND_HINT, MIN_TRUNCATABLE_LINES, TRUNCATION_PREFIX, paint_semantic, should_truncate,
-};
+use crate::markdown::{MIN_TRUNCATABLE_LINES, TRUNCATION_PREFIX, paint_semantic, should_truncate};
 use crate::theme;
 
 use maki_config::ThinkingLines;
@@ -46,18 +44,13 @@ pub(crate) fn click_toggles(expanded: bool, drawn_collapsed: bool) -> bool {
 pub(crate) fn collapsed_view(
     rows: Option<usize>,
     line_count: usize,
-    expandable: bool,
     tail: impl FnOnce(usize) -> Option<Vec<Line<'static>>>,
 ) -> Option<Vec<Line<'static>>> {
     let tail = match rows? {
         0 => Vec::new(),
         rows => tail(rows)?,
     };
-    Some(
-        iter::once(header(line_count, expandable))
-            .chain(tail)
-            .collect(),
-    )
+    Some(iter::once(header(line_count)).chain(tail).collect())
 }
 
 pub(crate) fn line_count(text: &str) -> usize {
@@ -68,16 +61,15 @@ pub(crate) fn line_count(text: &str) -> usize {
     }
 }
 
-fn header(line_count: usize, expandable: bool) -> Line<'static> {
+fn header(line_count: usize) -> Line<'static> {
     let style = thinking_style();
-    let mut notice = format!("{TRUNCATION_PREFIX} ({line_count} lines)");
-    if expandable {
-        notice.push(' ');
-        notice.push_str(EXPAND_HINT);
-    }
+    let noun = if line_count == 1 { "line" } else { "lines" };
     Line::from(vec![
         Span::styled(style.label, style.label_style()),
-        Span::styled(notice, theme::current().tool_dim),
+        Span::styled(
+            format!("{TRUNCATION_PREFIX} ({line_count} {noun})"),
+            theme::current().tool_dim,
+        ),
     ])
 }
 

@@ -59,8 +59,6 @@ use tracing::warn;
 const REFLOW_MARGIN_VIEWPORTS: u32 = 1;
 /// How far outside the drawn range an image keeps its encoded protocol.
 const IMAGE_KEEP_MARGIN_SEGMENTS: usize = 8;
-/// A click on transcript thinking expands or collapses it.
-const CLICKABLE: bool = true;
 const NOTICE_COLLAPSED_MARK: &str = " ▸";
 const NOTICE_EXPANDED_MARK: &str = " ▾";
 const NOTICE_DETAIL_DIM: f32 = 0.7;
@@ -1243,7 +1241,6 @@ impl MessagesPanel {
             let collapsed = thinking::collapsed_view(
                 thinking::tail_rows(self.thinking_lines, self.live_thinking_expanded),
                 self.streaming_thinking.line_count(),
-                CLICKABLE,
                 |rows| {
                     self.streaming_thinking
                         .render_tail(rows, width)
@@ -1980,7 +1977,6 @@ fn message_view(msg: &DisplayMessage, mode: ThinkingLines, width: u16) -> Messag
         && let Some(lines) = thinking::collapsed_view(
             thinking::tail_rows(mode, msg.thinking_expanded),
             thinking::line_count(&msg.text),
-            CLICKABLE,
             |rows| thinking::render_tail(&msg.text, rows, body, style.text_style, None),
         )
     {

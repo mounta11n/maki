@@ -2351,8 +2351,9 @@ fn step(n: usize) -> String {
 }
 
 fn collapsed_header(line_count: usize) -> String {
+    let noun = if line_count == 1 { "line" } else { "lines" };
     format!(
-        "{}{TRUNCATION_PREFIX} ({line_count} lines)",
+        "{}{TRUNCATION_PREFIX} ({line_count} {noun})",
         thinking_style().label
     )
 }
@@ -2396,7 +2397,7 @@ fn default_collapses_to_header_and_last_rows(flushed: bool) {
     let text = view_text(&mut panel);
 
     assert!(text.contains(&collapsed_header(STEP_COUNT)), "{text}");
-    assert!(text.contains(EXPAND_HINT), "{text}");
+    assert!(!text.contains(EXPAND_HINT), "{text}");
     for n in STEP_COUNT - TAIL_ROWS + 1..=STEP_COUNT {
         assert!(text.contains(&step(n)), "tail row {n} missing: {text}");
     }
@@ -2456,10 +2457,7 @@ fn zero_rows_collapses_to_the_header(flushed: bool) {
     add_thinking(&mut panel, &steps(STEP_COUNT), flushed);
     let text = view_text(&mut panel);
 
-    assert_eq!(
-        thinking_rows(&panel),
-        [format!("{} {EXPAND_HINT}", collapsed_header(STEP_COUNT))]
-    );
+    assert_eq!(thinking_rows(&panel), [collapsed_header(STEP_COUNT)]);
     assert!(!text.contains(&step(STEP_COUNT)), "{text}");
 }
 

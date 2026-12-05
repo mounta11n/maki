@@ -23,9 +23,8 @@ const H_PAD: u16 = 2;
 const WIDTH_PERCENT: u16 = 65;
 const MAX_HEIGHT_PERCENT: u16 = 80;
 /// Clicks never reach the modal, so its thinking stays the way the config
-/// draws it and never promises to open.
+/// draws it.
 const CLICK_EXPANDED: bool = false;
-const CLICKABLE: bool = false;
 
 #[derive(Debug, PartialEq)]
 pub enum BtwEvent {
@@ -196,7 +195,6 @@ impl BtwModal {
             let collapsed = thinking::collapsed_view(
                 thinking::tail_rows(self.thinking_lines, CLICK_EXPANDED),
                 self.thinking.line_count(),
-                CLICKABLE,
                 |rows| self.thinking.render_tail(rows, width).map(<[_]>::to_vec),
             );
             match collapsed {
@@ -272,7 +270,7 @@ mod tests {
     const THEME_B: &str = "tokyonight";
     const REASONING: &str = "hmm, sqlite";
     const ANSWER: &str = "Because it is embedded.";
-    const HIDDEN_COUNT: &str = "(1 lines)";
+    const HIDDEN_COUNT: &str = "(1 line)";
 
     fn modal() -> BtwModal {
         BtwModal::new(INSTANT, ThinkingLines::Never)
