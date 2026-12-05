@@ -1,3 +1,8 @@
+# Without this, sccache treats our crates as non-cacheable and only caches deps.
+# The swap costs a little edit-cycle speed and the 9 GB incremental cache.
+[build]
+incremental = false
+
 # Luau's aarch64 codegen (mlua `luau-jit`) calls __clear_cache from libgcc,
 # which rustc's `-nodefaultlibs` musl link would otherwise drop.
 [target.aarch64-unknown-linux-musl]

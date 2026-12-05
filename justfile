@@ -74,3 +74,11 @@ machete:
 
 # Full CI check
 ci: fmt-check lint pylint test gen-docs-check machete
+
+# Drops build artifacts unused for 14 days. sccache makes the rebuild cheap.
+clean-stale:
+    cargo sweep -t 14
+
+# Shrinks target/ below 10 GB, dropping the oldest artifacts first.
+clean-size:
+    cargo sweep --maxsize 10GB
