@@ -414,6 +414,31 @@ fn multiedit_batch_child_shows_full_numbered_diff() {
     );
 }
 
+/// A zero `write` cap is the shared "no body until a click", and it is the
+/// only cap that hides an edit diff: a partial diff would lie.
+#[test_case::test_case(Vec::new() => false ; "folded_by_default")]
+#[test_case::test_case(vec![0] => true ; "click_unfolds_the_whole_diff")]
+fn edit_restore_hides_the_diff_at_a_zero_write_cap(clicks: Vec<usize>) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.rs");
+    std::fs::write(&path, "old\n").unwrap();
+    let host = PluginHost::with_all_builtins(Arc::new(ToolRegistry::new())).unwrap();
+    let input = json!({ "path": path.to_str().unwrap(), "old_string": "old", "new_string": "new" });
+    let mut item = restore_item("edit", input, "edited f.rs", None, clicks);
+    item.tool_output_lines = ToolOutputLines {
+        write: 0,
+        ..view_lines()
+    };
+
+    let r = run_restore(&host, item);
+    assert!(
+        r.header.contains("f.rs"),
+        "header names the file: {}",
+        r.header
+    );
+    r.body.contains("+ new")
+}
+
 const INDEX_TOOL: &str = "index";
 const LIVE_TOOL_USE_ID: &str = "live_id";
 /// More than the index view cap, exactly the read view cap, so a listing

@@ -61,9 +61,24 @@ local function split_lines(text)
   return lines
 end
 
+-- Batch children hand a plain table, the chat a ctx userdata.
+local function output_lines(ctx)
+  if type(ctx.tool_output_lines) == "function" then
+    return ctx.tool_output_lines(ctx)
+  end
+  return ctx.tool_output_lines
+end
+
 local function edit_view_opts(ctx)
-  local tol = ctx:tool_output_lines()
+  local tol = output_lines(ctx)
   return { max_lines = (tol and tol.write) or FALLBACK_VIEW_LINES, keep = "head" }
+end
+
+-- A diff is exactly the change, so a partial view would lie. Zero is the
+-- shared "no body until a click", so that one collapses the whole diff.
+local function diff_view_opts(ctx)
+  local tol = output_lines(ctx)
+  return { max_lines = (tol and tol.write == 0) and 0 or math.huge, keep = "head" }
 end
 
 -- Line number of `needle` in `content` (plain find, first match).
@@ -169,11 +184,11 @@ local function apply_highlights(view, fmt, jobs, ext)
 end
 
 -- Mirrors the standalone Rust diff render (code_view.rs): numbered gutter
--- on removed lines, blank gutter + `+` on added lines, and no truncation
--- ever, a diff is exactly the change and hiding part of it lies.
-local function diff_view(blocks, path)
+-- on removed lines, blank gutter + `+` on added lines, and only the configured
+-- zero cap ever hides it, until a click expands the whole change.
+local function diff_view(blocks, path, opts)
   local buf = maki.ui.buf()
-  local view = ToolView.new(buf, { max_lines = math.huge, keep = "head" })
+  local view = ToolView.new(buf, opts)
   resolve_block_nrs(blocks, path)
   local w = gutter_width(blocks)
   local fmt = w > 0 and ("%" .. w .. "s ") or nil
@@ -190,6 +205,11 @@ local function diff_view(blocks, path)
     append(block.new, DIFF_NEW, not has_old and block.nr or nil)
   end
   view:finish()
+  if opts.max_lines ~= math.huge then
+    buf:on("click", function()
+      view:toggle()
+    end)
+  end
   local ext = (path or ""):match("%.([^%.]+)$")
   if #jobs > 0 and ext then
     apply_highlights(view, fmt, jobs, ext)
@@ -202,7 +222,7 @@ local function diff_restore(blocks_from)
     if is_error then
       return ToolView.restore(output, edit_view_opts(ctx))
     end
-    return diff_view(blocks_from(input), input.path)
+    return diff_view(blocks_from(input), input.path, diff_view_opts(ctx))
   end
 end
 

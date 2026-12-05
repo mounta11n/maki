@@ -867,9 +867,18 @@ pub fn build_tool_lines(
         msg.render_header.as_ref(),
     );
     let has_snapshot = msg.render_snapshot.is_some();
+    // A diff is the whole change or nothing, so a cap never cuts it: the zero
+    // budget leaves it out, and the flag keeps the row clickable to expand it.
+    let diff_hidden = !has_snapshot
+        && b.limits.output == 0
+        && msg
+            .tool_output
+            .as_deref()
+            .is_some_and(|out| matches!(out, ToolOutput::Diff { .. }));
+    b.truncation.output |= diff_hidden;
     b.push_code_content(
         msg.tool_input.as_deref().filter(|_| rctx.tool_row.command),
-        if has_snapshot {
+        if has_snapshot || diff_hidden {
             None
         } else {
             msg.tool_output.as_deref()
@@ -1539,6 +1548,81 @@ mod tests {
         assert!(
             text.contains("import asyncio"),
             "search must index the rendered snapshot body, got: {text}"
+        );
+    }
+
+    /// A restored call has no input, so its diff comes from the stored output.
+    /// Diffs never truncate, so a row budget cannot cut one: zero hides it and
+    /// leaves the row clickable to show the whole change.
+    #[test_case(5, false ; "a row budget shows the diff")]
+    #[test_case(0, true  ; "a zero budget hides it")]
+    fn loaded_edit_diff_follows_the_zero_budget(write: usize, hidden: bool) {
+        const BEFORE: &str = "old\n";
+        const AFTER: &str = "new\n";
+
+        let msg = DisplayMessage {
+            role: DisplayRole::Tool(Box::new(ToolRole {
+                id: "t1".into(),
+                status: ToolStatus::Success,
+                name: "edit".into(),
+            })),
+            text: "edit".into(),
+            tool_input: None,
+            tool_raw_input: None,
+            tool_output: Some(Arc::new(ToolOutput::Diff {
+                path: "f.rs".into(),
+                before: BEFORE.into(),
+                after: AFTER.into(),
+                summary: "edited f.rs".into(),
+            })),
+            live_output: None,
+            annotation: None,
+            plan_path: None,
+            timestamp: None,
+            turn_usage: None,
+            truncated_lines: 0,
+            render_snapshot: None,
+            render_header: None,
+            snapshot_theme_gen: 0,
+            thinking_expanded: false,
+            images: Vec::new(),
+            movable: false,
+            background: None,
+            detail: None,
+            detail_expanded: false,
+            task_end: None,
+        };
+        let tol = ToolOutputLines {
+            write,
+            ..ToolOutputLines::DEFAULT
+        };
+        let rctx = RenderCtx {
+            tool_output_lines: &tol,
+            ..test_rctx(80)
+        };
+
+        let tl = build_tool_lines(&msg, ToolStatus::Success, &rctx, SectionFlags::default());
+
+        let text = lines_text(&tl);
+        assert!(text.contains("edit>"), "{text}");
+        assert_eq!(text.contains("+ new"), !hidden, "{text}");
+        assert_eq!(
+            tl.truncation.output, hidden,
+            "a hidden diff stays clickable"
+        );
+
+        let expanded = build_tool_lines(
+            &msg,
+            ToolStatus::Success,
+            &rctx,
+            SectionFlags {
+                output: true,
+                ..SectionFlags::default()
+            },
+        );
+        assert!(
+            lines_text(&expanded).contains("+ new"),
+            "expanding always shows the whole change"
         );
     }
 
